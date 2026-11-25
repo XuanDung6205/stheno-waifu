@@ -4,11 +4,10 @@
     "ollama": {
         "base_url": "http://127.0.0.1:11434",
         "chat": {
-            "model": "stheno-qwen:test",
-            "temperature": 0.8
+            "model": "stheno-waifu-4b:latest"
         },
         "memory": {
-            "model": "stheno-qwen:test",
+            "model": "stheno-waifu-4b:latest",
             "temperature": 0.1
         }
     },

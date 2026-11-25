@@ -2,6 +2,11 @@ chạy project: .\run.ps1
 
 python -m src.interface.cli
 
+# v1 
 ollama create stheno-qwen:latest -f Modelfile.qwen35
 
+# phiên bản tốt nhất
 ollama create stheno-qwen:test -f ModelfileCopy.qwen35
+
+# phiên bản thử nghiệm
+ollama create stheno-waifu-4b -f Modelfile.qwen35.4b

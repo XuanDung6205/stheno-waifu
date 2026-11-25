@@ -385,7 +385,7 @@ def select_relevant_memory_ids(
     # Không biến lịch sử thành các câu hỏi truy xuất độc lập.
     history_data = []
 
-    for message in (history or [])[-10:]:
+    for message in (history or [])[-3:]:
         role = message.get("role")
         content = message.get("content")
 
