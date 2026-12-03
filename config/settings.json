@@ -1,13 +1,13 @@
 {
     "app_name": "Stheno-waifu",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "ollama": {
         "base_url": "http://127.0.0.1:11434",
         "chat": {
-            "model": "stheno-waifu-4b:latest"
+            "model": "stheno-v2-q6:latest"
         },
         "memory": {
-            "model": "stheno-waifu-4b:latest",
+            "model": "stheno-v2-q6:latest",
             "temperature": 0.1
         }
     },
