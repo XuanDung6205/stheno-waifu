@@ -1,6 +1,6 @@
 {
     "app_name": "Stheno-waifu",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "ollama": {
         "base_url": "http://127.0.0.1:11434",
         "chat": {
@@ -16,5 +16,23 @@
         "max_retrieved": 10,
         "min_importance": 3,
         "enable_deduplication": true
+    },
+    "stt": {
+        "enabled": true,
+        "provider": "vietnote",
+        "providers": {
+            "vietnote": {
+                "model_dir": "models/vietnote/streaming/fp32",
+                "encoder": "encoder.onnx",
+                "decoder": "decoder.onnx",
+                "joiner": "joiner.onnx",
+                "tokens": "tokens.txt",
+                "sample_rate": 16000,
+                "num_threads": 2,
+                "decoding_method": "greedy_search",
+                "provider": "cpu",
+                "chunk_size": 1600
+            }
+        }
     }
 }

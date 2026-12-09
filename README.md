@@ -10,6 +10,3 @@ ollama create stheno-qwen:test -f ModelfileCopy.qwen35
 
 # phiên bản thử nghiệm
 ollama create stheno-waifu-4b -f Modelfile.qwen35Cute.4b
-
-# kích hoạt môi trường VietASR
-.venv313\Scripts\Activate.ps1

@@ -1,12 +1,12 @@
+from .result import STTResult
 
-from .vietasr_engine import (
-    VietASREngine,
-    VietASRConfig,
-    STTResult
+from .Vietnote.vietnote_engine import (
+    VietNoteEngine,
+    VietNoteConfig,
 )
 
 __all__ = [
-    "VietASREngine",
-    "VietASRConfig",
-    "STTResult"
+    "STTResult",
+    "VietNoteEngine",
+    "VietNoteConfig",
 ]
