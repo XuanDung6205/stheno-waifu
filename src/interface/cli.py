@@ -1,8 +1,9 @@
 
 from src.core.conversation import Conversation
 import json
-# from src.voice.tts_engine import TTSEngine
 from src.voice.voice_controller import SthenoVoice
+from src.voice.STT.microphone import MicrophoneSTT
+from src.voice.STT.Vietnote.vietnote_engine import VietNoteEngine
 
 def display_memories(memories: list[dict]):
     print("\n========== EXTRACTED MEMORIES ==========")
@@ -21,6 +22,10 @@ def display_memories(memories: list[dict]):
 
 
 def main():
+    stt_engine = VietNoteEngine()
+    stt_engine.initialize()
+
+    microphone = MicrophoneSTT(stt_engine)
 
     conversation = Conversation(
         max_history_turns=10
@@ -43,7 +48,18 @@ def main():
     try:
         while True:
 
-            message = input("\nDũng: ").strip()
+            # message = input("\nDũng: ").strip()
+            input("\nNhấn Enter để nói...")
+
+            result = microphone.listen_once()
+
+            message = result.text.strip()
+
+            if not message:
+                print("[STT] Không nhận dạng được giọng nói.")
+                continue
+
+            print(f"\nDũng: {message}")
 
             if not message:
                 continue
@@ -84,8 +100,6 @@ def main():
 
                 # Voice output
                 try:
-                    # tts.speak(response["content"])
-
                     OmniVoice.speak(response["content"])
                 except Exception as error:
                     print(f"\n[VOICE ERROR] {error}")
