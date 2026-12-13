@@ -1,6 +1,8 @@
 chạy project: .\run.ps1
+kích hoạt môi trường 313: .venv313\Scripts\Activate.ps1
 
 python -m src.interface.cli
+.\.venv313\Scripts\python.exe -m src.interface.cli 
 
 # v1 
 ollama create stheno-qwen:latest -f Modelfile.qwen35
