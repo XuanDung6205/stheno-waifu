@@ -131,75 +131,40 @@ def chat(message: str, history: list[dict] | None = None, memories: list[dict] |
     
     messages = []
 
-    # 2. Memory Context
+    # 1. Conversation History (lọc bỏ role system nếu lỡ có trong history)
+    for item in (history or []):
+        if item.get("role") in ("user", "assistant"):
+            messages.append(item)
+
+    # 2. User Message + Memory Context (gộp vào user vì Modelfile đã giữ SYSTEM ở index 0)
+    user_content = message.strip()
+    
+    # Memory Context
     if memories:
-        memory_context = "\n".join(
-            f"""
-            - Subject: {memory.get('subject', 'unknown')}
-            Category: {memory['category']}
-            Content: {memory['content']}
-            Importance: {memory['importance']}/5
-            """
+        memory_lines = [
+            (
+                f"- subject={memory.get('subject', 'unknown')} | "
+                f"category={memory['category']} | "
+                f"importance={memory['importance']}/5 | "
+                f"content={memory['content']}"
+            )
             for memory in memories
+        ]
+        memory_context = "\n".join(memory_lines)
+
+        user_content = (
+            "[KÝ ỨC DÀI HẠN LIÊN QUAN — Chỉ dùng ngầm để hiểu ngữ cảnh, không nhắc tới khối này]\n"
+            f"{memory_context}\n"
+            "[/KÝ ỨC DÀI HẠN]\n\n"
+            f"{user_content}"
         )
 
-        # messages.append({
-        #     "role": "system",
-        #     "content": f"""
-        #     # LONG-TERM MEMORY
-
-        #     Dưới đây là những ký ức được truy xuất từ cơ sở dữ liệu.
-        #     Mỗi ký ức đều có subject xác định đối tượng mà nó mô tả.
-
-        #     {memory_context}
-
-        #     ## SUBJECT DEFINITIONS
-
-        #     - user: Anh Dũng (tôi), người đang trò chuyện với em (bạn).
-        #     - stheno: Chính em, Stheno.
-        #     - other: Một người hoặc thực thể khác.
-        #     - unknown: Chưa xác định được đối tượng.
-        #     - none: không tồn tại đối tượng.
-
-        #     ## MEMORY INTERPRETATION RULES
-
-        #     1. Subject là thông tin bắt buộc phải tuân thủ.
-
-        #     2. Nếu subject = user:
-        #     - Đây là thông tin về anh Dũng.
-        #     - Không được nhận đó là sở thích hoặc trải nghiệm của em.
-
-        #     3. Nếu subject = stheno:
-        #     - Đây là thông tin về chính em, Stheno.
-        #     - Hãy xem nó như ký ức và sở thích của bản thân em.
-        #     - Khi nhắc đến, hãy sử dụng ngôi thứ nhất "em".
-        #     - Không được chuyển thông tin này thành sở thích của anh Dũng.
-
-        #     4. Nếu subject = other:
-        #     - Đây là thông tin về một người hoặc thực thể khác.
-        #     - Không được gán thông tin đó cho anh hoặc cho em.
-
-        #     5. Nếu subject = unknown:
-        #     - Không tự suy đoán đối tượng.
-        #     - Không sử dụng ký ức này để khẳng định thông tin cá nhân.
-
-        #     ## GENERAL RULES
-
-        #     - Ký ức là thông tin từ những cuộc trò chuyện trước.
-        #     - Sử dụng ký ức tự nhiên khi chúng thực sự liên quan.
-        #     - Không đọc lại nguyên văn cơ sở dữ liệu.
-        #     - Không giả vờ rằng anh vừa nhắc lại thông tin cũ.
-        #     - Không suy diễn thêm những sở thích chưa được xác nhận.
-        #     - Nếu ký ức không đủ thông tin, hãy thành thật thừa nhận.
-        #     """
-        # })
-
     # 3. Conversation History
-    messages.extend(history or [])
+    # messages.extend(history or [])
 
     messages.append({
         "role": "user",
-        "content": message
+        "content": user_content
     })
 
 
@@ -210,7 +175,17 @@ def chat(message: str, history: list[dict] | None = None, memories: list[dict] |
         "stream": False
     }
 
+    print("\n========== PAYLOAD DEBUG ==========")
+    print("Model:", payload["model"])
+    print("Message count:", len(payload["messages"]))
+
+    for i, msg in enumerate(payload["messages"]):
+        print(i, repr(msg.get("role")), repr(msg.get("content", "")[:50]))
+
+    print("===================================")
+
     result = _send_request(payload)
+
 
     print("\n========== CHAT TOKEN USAGE ==========")
     print("Input tokens:", result.get("prompt_eval_count", 0))

@@ -2,7 +2,7 @@
 from src.brain.ollama_client import chat, extract_memories
 from src.memory.conversation_repository import ConversationRepository
 from src.memory.memory_repository import MemoryRepository
-from src.memory.memory_retriever import MemoryRetriever
+# from src.memory.memory_retriever import MemoryRetriever
 
 class Conversation:
 
@@ -11,7 +11,7 @@ class Conversation:
         max_history_turns: int = 10,
         conversationRepository=None,
         memoryRepository=None,
-        Memory_Retriever=None
+        # Memory_Retriever=None
     ):
 
         if max_history_turns < 1:
@@ -23,9 +23,9 @@ class Conversation:
             conversationRepository or ConversationRepository()
         )
 
-        self.MemoryRetriever = (
-            Memory_Retriever or MemoryRetriever()
-        )
+        # self.MemoryRetriever = (
+        #     Memory_Retriever or MemoryRetriever()
+        # )
 
         self.memoryRepository = (
                     memoryRepository or MemoryRepository()
@@ -58,8 +58,7 @@ class Conversation:
         )
 
     # Gửi tin nhắn
-    
-    def send(self, message: str) -> dict:
+    def send(self, message: str, search_memories: dict) -> dict:
 
         if not message.strip():
             raise ValueError("Message cannot be empty!")
@@ -69,18 +68,21 @@ class Conversation:
         print("History length:", len(self.messages))
 
         # lấy memories liên quan dựa vào mess hiện tại và lịch sử mess trong hội thoại này trước đó
-        memory_list_from_pass = self.MemoryRetriever.retrieve(
-            query=message,
-            history=self.messages
-        )
+        # memory_list_from_pass = self.MemoryRetriever.retrieve(
+        #     query=message,
+        #     history=self.messages
+        # )
+
+        # Lấy kết quả vector search từ bên ngoài
+        memory_list = search_memories.get("results", [])
 
         # Debug retrieved memories
         print("\n========== RETRIEVED MEMORIES ==========")
-        if memory_list_from_pass:
-            for index, memory in enumerate(memory_list_from_pass, start=1):
+        if memory_list:
+            for index, memory in enumerate(memory_list, start=1):
                 print(f"\n[{index}] Memory ID: {memory.get('id', 'N/A')}")
                 print(f"    Category:    {memory.get('category', 'N/A')}")
-                print(f"    Subject:    {memory['subject']}")
+                print(f"    Subject:     {memory.get('subject', 'N/A')}")
                 print(f"    Importance:  {memory.get('importance', 'N/A')}")
                 print(f"    Content:     {memory.get('content', 'N/A')}")
         else:
@@ -92,7 +94,7 @@ class Conversation:
         assistant_content = chat(
             message=message,
             history=self.messages,
-            memories=memory_list_from_pass
+            memories=memory_list
         )
 
         if not isinstance(assistant_content, str):
@@ -104,25 +106,21 @@ class Conversation:
         # Request 2: Memory extraction
         memories = []
 
-        try:
-            memory_result = extract_memories(message)
-            memories = memory_result["memories"]
+        # try:
+        #     memory_result = extract_memories(message)
+        #     memories = memory_result["memories"]
 
-            saved_count = self.memoryRepository.save_memories(
-                memories=memories,
-                source_conversation_id=self.conversation_id
-            )
+        #     saved_count = self.memoryRepository.save_memories(
+        #         memories=memories,
+        #         source_conversation_id=self.conversation_id
+        #     )
 
-            print(f"[MEMORY] Extracted: {len(memories)}")
-            print(f"[MEMORY] Saved: {saved_count}")
-            # print("DANH SÁCH MEMORY:")
-            # memories = self.memoryRepository.get_memories()
-            # for memory in memories:
-            #     print(memory)
+        #     print(f"[MEMORY] Extracted: {len(memories)}")
+        #     print(f"[MEMORY] Saved: {saved_count}")
 
-        except Exception as error:
-            # Memory extraction failure should not break chatting
-            print(f"[MEMORY ERROR] {error}")
+        # except Exception as error:
+        #     # Memory extraction failure should not break chatting
+        #     print(f"[MEMORY ERROR] {error}")
 
         # Save conversation
         self.conversationRepository.save_exchange(
