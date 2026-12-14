@@ -1,8 +1,8 @@
-
 from src.brain.ollama_client import chat, extract_memories
 from src.memory.conversation_repository import ConversationRepository
 from src.memory.memory_repository import MemoryRepository
-# from src.memory.memory_retriever import MemoryRetriever
+from src.memory.vector.search_vector import search_memories as vector_search_memories
+from src.memory.vector.query_embedder import _get_similarity
 
 class Conversation:
 
@@ -11,25 +11,16 @@ class Conversation:
         max_history_turns: int = 10,
         conversationRepository=None,
         memoryRepository=None,
-        # Memory_Retriever=None
     ):
-
         if max_history_turns < 1:
-            raise ValueError(
-                "max_history_turns must be positive"
-            )
+            raise ValueError("max_history_turns must be positive")
 
         self.conversationRepository = (
             conversationRepository or ConversationRepository()
         )
-
-        # self.MemoryRetriever = (
-        #     Memory_Retriever or MemoryRetriever()
-        # )
-
         self.memoryRepository = (
-                    memoryRepository or MemoryRepository()
-                )
+            memoryRepository or MemoryRepository()
+        )
 
         self.max_messages = max_history_turns * 2
 
@@ -40,12 +31,11 @@ class Conversation:
 
         # Chưa có cuộc trò chuyện nào
         if self.conversation_id is None:
-
             self.conversation_id = (
                 self.conversationRepository.create_conversation("New conversation")
             )
 
-        # Load history từ 1 cuộc hội thoại đã tắt từ trước trong SQLite
+        # Load history từ cuộc hội thoại gần nhất trong SQLite
         self.messages = (
             self.conversationRepository.get_recent_messages(
                 self.conversation_id,
@@ -53,28 +43,17 @@ class Conversation:
             )
         )
 
-        print(
-            f"[MEMORY] Restored {len(self.messages)} messages"
-        )
+        print(f"[MEMORY] Restored {len(self.messages)} messages")
 
-    # Gửi tin nhắn
-    def send(self, message: str, search_memories: dict) -> dict:
-
-        if not message.strip():
+    def send(self, message: str, search_memories: dict | None = None) -> dict:
+        if not isinstance(message, str) or not message.strip():
             raise ValueError("Message cannot be empty!")
 
         print("\n[CONVERSATION DEBUG]")
         print("Conversation ID:", self.conversation_id)
         print("History length:", len(self.messages))
 
-        # lấy memories liên quan dựa vào mess hiện tại và lịch sử mess trong hội thoại này trước đó
-        # memory_list_from_pass = self.MemoryRetriever.retrieve(
-        #     query=message,
-        #     history=self.messages
-        # )
-
-        # Lấy kết quả vector search từ bên ngoài
-        memory_list = search_memories.get("results", [])
+        memory_list = (search_memories or {}).get("results", [])
 
         # Debug retrieved memories
         print("\n========== RETRIEVED MEMORIES ==========")
@@ -89,7 +68,6 @@ class Conversation:
             print("No relevant memories found.")
         print("========================================\n")
 
-
         # Request 1: Normal conversation
         assistant_content = chat(
             message=message,
@@ -100,36 +78,17 @@ class Conversation:
         if not isinstance(assistant_content, str):
             raise TypeError("Invalid assistant content!")
 
-        if not assistant_content.strip():
+        assistant_content = assistant_content.strip()
+        if not assistant_content:
             raise ValueError("Assistant content cannot be empty!")
 
-        # Request 2: Memory extraction
-        memories = []
-
-        # try:
-        #     memory_result = extract_memories(message)
-        #     memories = memory_result["memories"]
-
-        #     saved_count = self.memoryRepository.save_memories(
-        #         memories=memories,
-        #         source_conversation_id=self.conversation_id
-        #     )
-
-        #     print(f"[MEMORY] Extracted: {len(memories)}")
-        #     print(f"[MEMORY] Saved: {saved_count}")
-
-        # except Exception as error:
-        #     # Memory extraction failure should not break chatting
-        #     print(f"[MEMORY ERROR] {error}")
-
-        # Save conversation
+        # Save conversation & update RAM history trước khi tách kí ức
         self.conversationRepository.save_exchange(
             self.conversation_id,
             message,
             assistant_content
         )
 
-        # Update RAM history
         self.messages.extend([
             {
                 "role": "user",
@@ -141,27 +100,90 @@ class Conversation:
             }
         ])
 
-        # Limit conversation history
         if len(self.messages) > self.max_messages:
             self.messages = self.messages[-self.max_messages:]
 
+        # Request 2: Memory extraction
+        memories = []
+        similarity_threshold = 0.82
+
+        try:
+            memory_result = extract_memories(message, history=self.messages[:-2])
+            memories = memory_result.get("memories", [])
+
+            if memories:
+                to_insert = []
+                updated_count = 0
+
+                for mem in memories:
+                    # Tìm top-k kí ức gần nhất cho câu fact vừa tách
+                    search_res = vector_search_memories(
+                        user_message=mem["content"],
+                        user_top_k=3
+                    )
+                    candidates = search_res.get("results", [])
+
+                    # Chỉ xét các kí ức có cùng subject (user / stheno / other / unknown)
+                    best_match = None
+                    best_score = -1.0
+
+                    for cand in candidates:
+                        if cand.get("subject") != mem["subject"]:
+                            continue
+                        score = _get_similarity(cand)
+                        if score > best_score:
+                            best_score = score
+                            best_match = cand
+
+                    if best_match is not None and best_score >= similarity_threshold:
+                        # Giữ mức importance cao hơn giữa kí ức cũ và mới
+                        merged_importance = max(
+                            int(best_match.get("importance", 3)),
+                            int(mem["importance"])
+                        )
+                        self.memoryRepository.update_memory(
+                            memory_id=best_match["id"],
+                            content=mem["content"],
+                            category=mem["category"],
+                            importance=merged_importance,
+                            source_conversation_id=self.conversation_id
+                        )
+                        updated_count += 1
+                        print(
+                            f"[MEMORY] Updated ID={best_match['id']} "
+                            f"(sim={best_score:.3f}): {mem['content']}"
+                        )
+                    else:
+                        to_insert.append(mem)
+
+                saved_count = 0
+                if to_insert:
+                    saved_count = self.memoryRepository.save_memories(
+                        memories=to_insert,
+                        source_conversation_id=self.conversation_id
+                    )
+
+                print(
+                    f"[MEMORY] Extracted: {len(memories)} | "
+                    f"Saved: {saved_count} | Updated: {updated_count}"
+                )
+            else:
+                print("[MEMORY] Extracted: 0")
+
+        except Exception as error:
+            # Memory extraction failure should not break chatting
+            print(f"[MEMORY ERROR] {error}")
+
         return {
-            "content": assistant_content.strip(),
+            "content": assistant_content,
             "memories": memories
         }
 
-
-    # Bắt đầu cuộc trò chuyện mới
-    def reset(self, title: str):
-
-        # tạo mới conversation_id
+    def reset(self, title: str = "New conversation") -> None:
         self.conversation_id = (
             self.conversationRepository.create_conversation(title)
         )
-
         self.messages.clear()
 
-    # Lấy bản sao lịch sử
-    def get_history(self):
-
+    def get_history(self) -> list:
         return self.messages.copy()

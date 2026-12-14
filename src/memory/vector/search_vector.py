@@ -203,7 +203,7 @@ def search_memories(
     user_message: str,
     db_path: Path = DEFAULT_DB_PATH,
     conversation_id: Optional[int] = None,
-    prev_user_turns: int = 2,
+    prev_user_turns: int = 3,
     user_top_k: int = 3,
     stheno_top_k: int = 2,
     min_score: float = 0.65,

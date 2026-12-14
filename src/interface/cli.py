@@ -1,4 +1,3 @@
-
 from src.core.conversation import Conversation
 from src.voice.voice_controller import SthenoVoice
 from src.voice.STT.microphone import MicrophoneSTT
@@ -62,7 +61,7 @@ def main():
                 print("[STT] Không nhận dạng được giọng nói.")
                 continue
 
-            print(f"\nDũng: {message}")
+            # print(f"\nDũng: {message}")
 
             if not message:
                 continue
@@ -93,7 +92,9 @@ def main():
                 print("\nStheno đang suy nghĩ...")
 
                 # truyền xuống để xử lý vector và trả về memory
-                searchMemories = search_memories(user_message=message, embedder=embedder)
+                searchMemories = search_memories(user_message=message,
+                        conversation_id=conversation.conversation_id,
+                          embedder=embedder)
 
                 response = conversation.send(message, searchMemories)
 

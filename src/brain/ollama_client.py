@@ -2,6 +2,29 @@ import json
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
+import json
+import re
+
+_BANNED_HEDGE_PATTERNS = re.compile(
+    r"\b(hỏi về|thắc mắc|muốn biết|có lẽ|có thể|hình như|giả sử|asks?|inquiry|possibly|might)\b",
+    re.IGNORECASE
+)
+
+_UNRESOLVED_PRONOUN_START = re.compile(
+    r"^(anh|em|tôi|mình|nó)\b",
+    re.IGNORECASE
+)
+
+_PURE_QUESTION_STARTERS = (
+    "em có ", "em thích ", "em nghĩ ", "em thấy ", "em biết ", "em là ", "em đang ",
+    "tại sao", "vì sao", "khi nào", "lúc nào", "ở đâu", "bao nhiêu",
+    "mấy giờ", "cái gì", "điều gì", "ai là", "có phải", "nếu "
+)
+
+_QUESTION_WORDS = re.compile(
+    r"\b(gì|nào|đâu|ai|sao|tại sao|vì sao|khi nào|lúc nào|bao nhiêu|mấy|không|chưa)\b",
+    re.IGNORECASE
+)
 
 
 # Xác định thư mục gốc của project
@@ -115,7 +138,8 @@ def _get_content(result: dict) -> str:
     if not isinstance(content, str) or not content.strip():
         raise RuntimeError("Ollama returned an empty response!")
 
-    return content.strip()
+    cleaned = re.sub(r"[*_`#]+", "", content).strip()
+    return cleaned
 
 
 def chat(message: str, history: list[dict] | None = None, memories: list[dict] | None = None) -> str:
@@ -153,7 +177,7 @@ def chat(message: str, history: list[dict] | None = None, memories: list[dict] |
         memory_context = "\n".join(memory_lines)
 
         user_content = (
-            "[KÝ ỨC DÀI HẠN LIÊN QUAN — Chỉ dùng ngầm để hiểu ngữ cảnh, không nhắc tới khối này]\n"
+            "[KÝ ỨC DÀI HẠN LIÊN QUAN — Chỉ dùng ngầm để hiểu ngữ cảnh, không nhắc tới khối này, Chỉ sử dụng ký ức thực sự liên quan trực tiếp đến chủ đề đang nói; bỏ qua hoàn toàn các ký ức không liên quan, không gượng ghép.]\n"
             f"{memory_context}\n"
             "[/KÝ ỨC DÀI HẠN]\n\n"
             f"{user_content}"
@@ -194,21 +218,67 @@ def chat(message: str, history: list[dict] | None = None, memories: list[dict] |
 
     return _get_content(result)
 
+def _should_skip_extraction(text: str, has_history: bool = False) -> bool:
+    """Lọc nhanh câu cảm thán ngắn và câu hỏi thuần túy để tiết kiệm GPU."""
+    cleaned = text.strip().lower()
+    word_count = len(cleaned.split())
+
+    min_words = 2 if has_history else 3
+    if word_count < min_words:
+        return True
+
+    # Câu kết thúc bằng '?' và không có dấu chấm/chấm than ngắt câu trần thuật phía trước
+    if cleaned.endswith("?") and "." not in cleaned[:-1] and "!" not in cleaned[:-1]:
+        clauses = [c.strip() for c in cleaned[:-1].split(",") if c.strip()]
+        # Nếu chỉ có 1 vế, hoặc bắt đầu bằng cụm hỏi về Stheno, hoặc mọi vế đều chứa từ để hỏi -> bỏ qua
+        if (
+            len(clauses) <= 1
+            or cleaned.startswith(_PURE_QUESTION_STARTERS)
+            or all(_QUESTION_WORDS.search(c) for c in clauses)
+        ):
+            return True
+
+    return False
 
 
-def extract_memories(user_message: str) -> dict:
+def _strip_code_fences(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    return text.strip()
+
+
+def extract_memories(user_message: str , history: list[dict] | None = None) -> dict:
     """
-    Extract memories from the latest user message only.
+    Extract clean Vietnamese S+V+O memories from the latest user message only.
     """
-
     if not isinstance(user_message, str) or not user_message.strip():
         raise ValueError("Message cannot be empty!")
+
+    if _should_skip_extraction(user_message, has_history=bool(history)):
+        return {"memories": []}
 
     settings = load_settings()
     model_name = settings["ollama"]["memory"]["model"]
 
     prompt_path = ROOT_DIR / "prompts" / "memory_extractor.txt"
     system_prompt = prompt_path.read_text(encoding="utf-8")
+
+    # Đính kèm tối đa 2 tin nhắn gần nhất để giải nghĩa từ viết tắt / đại từ (như "wotb", "nó")
+    if history:
+        recent = history[-2:]
+        context_lines = []
+        for msg in recent:
+            speaker = "User (Dũng)" if msg.get("role") == "user" else "Assistant (Stheno)"
+            context_lines.append(f"- {speaker}: {msg.get('content', '').strip()}")
+        user_prompt = (
+            "### RECENT CONTEXT (Read-only for resolving abbreviations/pronouns; DO NOT extract facts from here):\n"
+            + "\n".join(context_lines)
+            + "\n\n### LATEST USER MESSAGE (Extract durable facts ONLY from this message):\n"
+            + user_message.strip()
+        )
+    else:
+        user_prompt = user_message.strip()
 
     messages = [
         {
@@ -217,7 +287,7 @@ def extract_memories(user_message: str) -> dict:
         },
         {
             "role": "user",
-            "content": user_message
+            "content": user_prompt.strip()
         }
     ]
 
@@ -235,28 +305,25 @@ def extract_memories(user_message: str) -> dict:
     }
 
     result = _send_request(payload)
-    raw_content = _get_content(result)
+    raw_content = _strip_code_fences(_get_content(result))
 
     try:
         output = json.loads(raw_content)
-    except json.JSONDecodeError as error:
-        raise RuntimeError(
-            f"Memory extractor returned invalid JSON: {raw_content}"
-        ) from error
+    except json.JSONDecodeError:
+        print(f"[MEMORY WARN] Invalid JSON from extractor: {raw_content}")
+        return {"memories": []}
 
-    if not isinstance(output, dict):
-        raise RuntimeError("Invalid memory JSON structure!")
+    if not isinstance(output, dict) or not isinstance(output.get("memories"), list):
+        return {"memories": []}
 
-    memories = output.get("memories")
-
-    if not isinstance(memories, list):
-        raise RuntimeError("Invalid memories format!")
-
-    valid_subjects = {
-        "user",
-        "stheno",
-        "other",
-        "unknown"
+    subject_aliases = {
+        "user": "user",
+        "dũng": "user",
+        "anh": "user",
+        "stheno": "stheno",
+        "em": "stheno",
+        "other": "other",
+        "unknown": "unknown"
     }
 
     valid_categories = {
@@ -269,61 +336,47 @@ def extract_memories(user_message: str) -> dict:
     }
 
     validated_memories = []
+    seen_contents = set()
 
-    for index, memory in enumerate(memories):
-
+    for memory in output["memories"]:
         if not isinstance(memory, dict):
-            raise RuntimeError(
-                f"Memory at index {index} must be a dictionary!"
-            )
+            continue
 
-        subject = memory.get("subject")
-        category = memory.get("category")
-        content = memory.get("content")
-        importance = memory.get("importance")
+        raw_subject = str(memory.get("subject", "")).strip().lower()
+        subject = subject_aliases.get(raw_subject)
+        if not subject:
+            continue
 
-        # Validate subject
-        if not isinstance(subject, str):
-            raise RuntimeError(
-                f"Invalid subject at memory index {index}!"
-            )
-
-        subject = subject.strip().lower()
-
-        if subject not in valid_subjects:
-            raise RuntimeError(
-                f"Unknown subject at memory index {index}: {subject}"
-            )
-
-        # Validate category
-        if not isinstance(category, str):
-            raise RuntimeError(
-                f"Invalid category at memory index {index}!"
-            )
-
-        category = category.strip().lower()
-
+        category = str(memory.get("category", "general")).strip().lower()
         if category not in valid_categories:
-            raise RuntimeError(
-                f"Unknown category at memory index {index}: {category}"
-            )
+            category = "general"
 
-        # Validate content
-        if not isinstance(content, str) or not content.strip():
-            raise RuntimeError(
-                f"Invalid content at memory index {index}!"
-            )
+        content = str(memory.get("content", "")).strip()
+        if not content or len(content.split()) < 3:
+            continue
 
-        # Validate importance
-        if type(importance) is not int or not 1 <= importance <= 5:
-            raise RuntimeError(
-                f"Invalid importance at memory index {index}!"
-            )
+        # Chặn câu chứa từ phỏng đoán hoặc sót đại từ chưa quy đổi ở đầu câu
+        if _BANNED_HEDGE_PATTERNS.search(content) or _UNRESOLVED_PRONOUN_START.match(content):
+            continue
+
+        if content[-1] not in ".!?":
+            content += "."
+
+        dedup_key = content.lower()
+        if dedup_key in seen_contents:
+            continue
+        seen_contents.add(dedup_key)
+
+        raw_imp = memory.get("importance", 3)
+        if isinstance(raw_imp, (int, float)) and not isinstance(raw_imp, bool):
+            importance = max(1, min(5, int(round(raw_imp))))
+        else:
+            importance = 3
 
         validated_memories.append({
             "subject": subject,
             "category": category,
-            "content": content.strip(),
+            "content": content,
             "importance": importance
         })
 

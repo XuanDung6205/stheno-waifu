@@ -26,7 +26,7 @@ RE_LEADING_FILLER = re.compile(
 
 # Gọt từ để hỏi / tiểu từ ở cuối câu
 RE_TRAILING_QUESTION = re.compile(
-    r"(?:\b(?:là\s+gì|gì\s+vậy|gì\s+thế|thế\s+nào|ra\s+sao|như\s+thế\s+nào|vậy|thế|nhé|nha|nhỉ|ạ)\b|[\?!.,~])+$",
+    r"(?:\b(?:là\s+gì|gì\s+vậy|gì\s+thế|thế\s+nào|ra\s+sao|như\s+thế\s+nào|gì|nào|không|chưa|đâu|vậy|thế|nhé|nha|nhỉ|ạ)\b|[\?!.,~])+$",
     re.IGNORECASE,
 )
 
@@ -239,3 +239,14 @@ def get_message_embedding(
         conversation_id=conversation_id,
         prev_user_turns=prev_user_turns,
     )
+
+
+def _get_similarity(item: dict) -> float:
+    """Chuẩn hóa điểm tương đồng từ kết quả sqlite-vec (hỗ trợ cả similarity lẫn cosine distance)."""
+    if "similarity" in item and item["similarity"] is not None:
+        return float(item["similarity"])
+    if "score" in item and item["score"] is not None:
+        return float(item["score"])
+    if "distance" in item and item["distance"] is not None:
+        return 1.0 - float(item["distance"])
+    return 0.0
