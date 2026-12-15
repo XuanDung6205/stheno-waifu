@@ -2,8 +2,6 @@ from src.core.conversation import Conversation
 from src.voice.voice_controller import SthenoVoice
 from src.voice.STT.microphone import MicrophoneSTT
 from src.voice.STT.Vietnote.vietnote_engine import VietNoteEngine
-from src.memory.vector.query_embedder import HorizonQueryEmbedder
-from src.memory.vector.search_vector import search_memories
 
 def display_memories(memories: list[dict]):
     print("\n========== EXTRACTED MEMORIES ==========")
@@ -22,8 +20,6 @@ def display_memories(memories: list[dict]):
 
 
 def main():
-    embedder = HorizonQueryEmbedder.get_instance()
-
     stt_engine = VietNoteEngine()
     stt_engine.initialize()
 
@@ -53,7 +49,7 @@ def main():
 
             #/////////////////////////////////
             # input("\nNhấn Enter để nói...")
-            # result = microphone.listen_once()
+            result = microphone.listen_once()
             # message = result.text.strip()
             #////////////////////////////////
 
@@ -91,12 +87,7 @@ def main():
             try:
                 print("\nStheno đang suy nghĩ...")
 
-                # truyền xuống để xử lý vector và trả về memory
-                searchMemories = search_memories(user_message=message,
-                        conversation_id=conversation.conversation_id,
-                          embedder=embedder)
-
-                response = conversation.send(message, searchMemories)
+                response = conversation.send(message)
 
                 # Display normal AI response
                 print("\n========== STHENO RESPONSE ==========")

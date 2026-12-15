@@ -1,8 +1,10 @@
 from src.brain.ollama_client import chat, extract_memories
-from src.memory.conversation_repository import ConversationRepository
+from src.core.conversation_repository import ConversationRepository
 from src.memory.memory_repository import MemoryRepository
 from src.memory.vector.search_vector import search_memories as vector_search_memories
-from src.memory.vector.query_embedder import _get_similarity
+from src.memory.vector.query_embedder import HorizonQueryEmbedder, _get_similarity
+from src.memory.memory_retriever import MemoryRetriever
+
 
 class Conversation:
 
@@ -11,6 +13,7 @@ class Conversation:
         max_history_turns: int = 10,
         conversationRepository=None,
         memoryRepository=None,
+        memoryRetriever=None,
     ):
         if max_history_turns < 1:
             raise ValueError("max_history_turns must be positive")
@@ -21,6 +24,10 @@ class Conversation:
         self.memoryRepository = (
             memoryRepository or MemoryRepository()
         )
+        self.memoryRetriever = (
+            memoryRetriever or MemoryRetriever()
+        )
+        self.embedder = HorizonQueryEmbedder.get_instance()
 
         self.max_messages = max_history_turns * 2
 
@@ -45,7 +52,7 @@ class Conversation:
 
         print(f"[MEMORY] Restored {len(self.messages)} messages")
 
-    def send(self, message: str, search_memories: dict | None = None) -> dict:
+    def send(self, message: str) -> dict:
         if not isinstance(message, str) or not message.strip():
             raise ValueError("Message cannot be empty!")
 
@@ -53,20 +60,57 @@ class Conversation:
         print("Conversation ID:", self.conversation_id)
         print("History length:", len(self.messages))
 
-        memory_list = (search_memories or {}).get("results", [])
+        # Bước 1: Bóc ứng viên bằng vector search
+        search_result = vector_search_memories(
+            user_message=message,
+            conversation_id=self.conversation_id,
+            embedder=self.embedder
+        )
+        raw_memories = search_result.get("results", [])
+
+        # Debug 1: In danh sách raw memories từ vector search
+        print(f"\n========== RAW MEMORIES (VECTOR: {len(raw_memories)}) ==========")
+        if raw_memories:
+            for index, memory in enumerate(raw_memories, start=1):
+                sim = _get_similarity(memory)
+                print(
+                    f"[{index}] ID={memory.get('id', 'N/A')} | "
+                    f"sim={sim:.4f} | "
+                    f"sub={memory.get('subject', 'N/A')} | "
+                    f"imp={memory.get('importance', 'N/A')} | "
+                    f"{memory.get('content', 'N/A')}"
+                )
+        else:
+            print("No raw memories found from vector search.")
+        print("=====================================================")
+
+        rerank_query = self.embedder.normalize_single_query(message) or message
+        # Bước 2: Chấm điểm lại bằng Cross-Encoder reranker và lọc nhiễu
+        memory_list = self.memoryRetriever.retrieve(
+            query=rerank_query,
+            candidates=raw_memories,
+            top_n=4,
+            min_score=0.35
+        )
 
         # Debug retrieved memories
-        print("\n========== RETRIEVED MEMORIES ==========")
+        print(f"\n========== RETRIEVED MEMORIES ({len(memory_list)}/{len(raw_memories)}) ==========")
         if memory_list:
             for index, memory in enumerate(memory_list, start=1):
-                print(f"\n[{index}] Memory ID: {memory.get('id', 'N/A')}")
+                r_score = memory.get("rerank_score")
+                f_score = memory.get("final_score")
+                score_str = (
+                    f"rerank={r_score:.4f} | final={f_score:.4f}"
+                    if r_score is not None else "N/A"
+                )
+                print(f"\n[{index}] Memory ID: {memory.get('id', 'N/A')} ({score_str})")
                 print(f"    Category:    {memory.get('category', 'N/A')}")
                 print(f"    Subject:     {memory.get('subject', 'N/A')}")
                 print(f"    Importance:  {memory.get('importance', 'N/A')}")
                 print(f"    Content:     {memory.get('content', 'N/A')}")
         else:
             print("No relevant memories found.")
-        print("========================================\n")
+        print("=================================================\n")
 
         # Request 1: Normal conversation
         assistant_content = chat(
@@ -119,7 +163,8 @@ class Conversation:
                     # Tìm top-k kí ức gần nhất cho câu fact vừa tách
                     search_res = vector_search_memories(
                         user_message=mem["content"],
-                        user_top_k=3
+                        user_top_k=10,
+                        embedder=self.embedder
                     )
                     candidates = search_res.get("results", [])
 

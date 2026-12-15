@@ -1,144 +1,42 @@
-import re
-
-from src.brain.ollama_client import select_relevant_memory_ids
-from src.memory.memory_repository import MemoryRepository
-from src.memory.subject import SubjectResolver
+from .reranker.reranker import MemoryReranker
 
 
 class MemoryRetriever:
+    def __init__(self, reranker: MemoryReranker | None = None):
+        # Load model 1 lần duy nhất khi khởi tạo MemoryRetriever
+        self.reranker = reranker or MemoryReranker()
 
-    STOPWORDS = {
-        "anh", "em", "toi", "tao", "may",
-        "la", "va", "cua", "cho", "voi",
-        "thi", "mot", "nhung", "cac",
-        "dang", "duoc", "nay", "do",
-        "the", "is", "are", "the", "and"
-    }
-
-    def __init__(
-        self,
-        repository=None,
-        max_results: int = 5,
-        max_candidates: int = 50,
-        subject=None
-    ):
-
-        if max_results < 1:
-            raise ValueError("max_results must be positive!")
-
-        if max_candidates < 1:
-            raise ValueError("max_candidates must be positive!")
-
-        self.repository = repository or MemoryRepository()
-        self.subject = subject or SubjectResolver()
-
-        self.max_results = max_results
-        self.max_candidates = max_candidates
-
-    # Tokenize text
-    def _tokenize(self, text: str) -> set[str]:
-
-        tokens = re.findall(
-            r"[^\W_]+",
-            text.casefold()
-        )
-
-        return {
-            token
-            for token in tokens
-            if len(token) > 1
-            and token not in self.STOPWORDS
-        }
-
-    # Calculate keyword relevance
-    def _keyword_score(
-        self,
-        query: str,
-        memory: dict
-    ) -> int:
-
-        query_tokens = self._tokenize(query)
-
-        memory_text = (
-            memory["category"] + " " + memory["content"]
-        )
-
-        memory_tokens = self._tokenize(memory_text)
-
-        return len(query_tokens & memory_tokens)
-
-    # Retrieve relevant memories
     def retrieve(
         self,
         query: str,
-        history: list[dict] | None = None
+        candidates: list[dict],
+        top_n: int = 4,
+        min_score: float = 0.35,
     ) -> list[dict]:
-
-        if not isinstance(query, str) or not query.strip():
+        if not candidates:
             return []
 
-        # Lịch sử chỉ dùng để cung cấp ngữ cảnh
-        history = history or []
+        if self.reranker is None:
+            return candidates[:top_n]
 
-        # Resolve subject
-        subject_result = self.subject.resolve(query, history)
-        subject_id = subject_result["subject_id"]
+        docs = [item.get("content", "") for item in candidates]
+        rerank_scores = self.reranker.rerank(query, docs)
 
-        if subject_id not in {"user", "stheno", "other"}:
-            return []
+        ranked = []
+        for item, r_score in zip(candidates, rerank_scores):
+            # Gạt bỏ các memory nhiễu có điểm liên quan thấp
+            if r_score < min_score:
+                continue
 
-        memories = self.repository.get_memories(subject=subject_id)
+            # Đồng bộ với cột 'importance' (thang 1-5) từ memory_repository
+            raw_imp = item.get("importance", item.get("important", 3))
+            imp_norm = min(max(float(raw_imp), 0.0) / 5.0, 1.0)
+            final_score = 0.85 * r_score + 0.15 * imp_norm
 
-        if not memories:
-            return []
+            enriched = dict(item)
+            enriched["rerank_score"] = r_score
+            enriched["final_score"] = final_score
+            ranked.append(enriched)
 
-        # Sắp xếp ứng viên theo mức độ trùng từ khóa (keyword)
-        ranked_memories = sorted(
-            memories,
-            key=lambda memory: (
-                self._keyword_score(query, memory),
-                memory.get("importance", 1),
-            ),
-            reverse=True
-        )
-
-        candidates = ranked_memories[:self.max_candidates]
-
-        try:
-            selected_ids = select_relevant_memory_ids(
-                user_message=query,
-                history=history,
-                candidates=candidates,
-                max_results=self.max_results
-            )
-
-            if not selected_ids:
-                return []
-
-            # Chỉ chấp nhận ID thực sự tồn tại trong tập ứng viên
-            memory_map = {
-                memory["id"]: memory
-                for memory in candidates
-            }
-
-            selected_memories = []
-
-            for memory_id in selected_ids:
-                if memory_id not in memory_map:
-                    continue
-
-                memory = memory_map[memory_id]
-
-                if memory not in selected_memories:
-                    selected_memories.append(memory)
-
-                if len(selected_memories) >= self.max_results:
-                    break
-
-            return selected_memories
-
-        except Exception as error:
-            print(f"[MEMORY RETRIEVER ERROR] {error}")
-
-            # Không đưa memory không chắc chắn vào AI.
-            return []
+        ranked.sort(key=lambda x: x["final_score"], reverse=True)
+        return ranked[:top_n]

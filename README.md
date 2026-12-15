@@ -12,3 +12,5 @@ ollama create stheno-qwen:test -f ModelfileCopy.qwen35
 
 # phiên bản thử nghiệm
 ollama create stheno-waifu-4b -f Modelfile.qwen35Cute.4b
+
+thử nghiệm trên RTX 4060 8GB VRAM

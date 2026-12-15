@@ -30,6 +30,36 @@ RE_TRAILING_QUESTION = re.compile(
     re.IGNORECASE,
 )
 
+# Động từ nhận thức / cảm xúc / hành động thường kéo theo đại từ phản thân "mình"
+_REFLEXIVE_VERBS = (
+    r"(?:có\s+|đã\s+|từng\s+|hay\s+|vẫn\s+|đang\s+|sẽ\s+)?"
+    r"(?:nhớ|quên|biết|nghĩ|thấy|thích|ghét|muốn|cần|kể|nói|bảo|làm|chơi|ăn|uống|mua|dùng)"
+)
+
+# 1. "em có nhớ mình..." / "stheno thích mình..." -> "Stheno <động từ> Stheno"
+RE_REFLEXIVE_STHENO = re.compile(
+    rf"(?<!\w)(?:em|stheno)\s+({_REFLEXIVE_VERBS})\s+mình(?!\w)",
+    re.IGNORECASE,
+)
+
+# 2. "anh quên mất mình..." / "dũng nghĩ mình..." -> "Dũng <động từ> Dũng"
+RE_REFLEXIVE_USER = re.compile(
+    rf"(?<!\w)(?:anh|dũng|tôi|tao)\s+({_REFLEXIVE_VERBS})\s+mình(?!\w)",
+    re.IGNORECASE,
+)
+
+# 3. Đại từ ngôi 1 chỉ Dũng (sau khi đã xử lý xong phản thân)
+RE_PRONOUN_USER = re.compile(
+    r"(?<!\w)(?:anh(?!\s+(?:ấy|đó|kia|này|nọ)\b)|mình|tôi|tao)(?!\w)",
+    re.IGNORECASE,
+)
+
+# 4. Đại từ ngôi 2 chỉ Stheno
+RE_PRONOUN_STHENO = re.compile(
+    r"(?<!\w)(?:em(?!\s+(?:ấy|đó|kia|này|nọ)\b)|cậu|mày)(?!\w)",
+    re.IGNORECASE,
+)
+
 
 class HorizonQueryEmbedder:
     """
@@ -96,22 +126,27 @@ class HorizonQueryEmbedder:
     @staticmethod
     def normalize_pronouns(text: str) -> str:
         """
-        Chuẩn hóa nhẹ đại từ 'anh' -> 'Dũng', 'em' -> 'Stheno'
-        (bỏ qua nếu đi kèm từ chỉ định 'ấy', 'đó', 'kia', 'này', 'nọ').
+        Chuẩn hóa đại từ sang 'Dũng' / 'Stheno':
+        - Ưu tiên bắt đại từ phản thân ('em có nhớ mình...' -> 'Stheno có nhớ Stheno...').
+        - Sau đó mới map các đại từ đứng độc lập còn lại (bỏ qua cụm chỉ định 'anh ấy', 'em kia'...).
         """
-        text = re.sub(
-            r"(?<!\w)anh(?!\w)(?!\s+(?:ấy|đó|kia|này|nọ)\b)",
-            "Dũng",
-            text,
-            flags=re.IGNORECASE,
-        )
-        text = re.sub(
-            r"(?<!\w)em(?!\w)(?!\s+(?:ấy|đó|kia|này|nọ)\b)",
-            "Stheno",
-            text,
-            flags=re.IGNORECASE,
-        )
+        text = RE_REFLEXIVE_STHENO.sub(r"Stheno \1 Stheno", text)
+        text = RE_REFLEXIVE_USER.sub(r"Dũng \1 Dũng", text)
+        text = RE_PRONOUN_USER.sub("Dũng", text)
+        text = RE_PRONOUN_STHENO.sub("Stheno", text)
         return text
+
+    @classmethod
+    def normalize_single_query(cls, user_message: str, trim_noise: bool = True) -> str:
+        """
+        Chuẩn hóa riêng câu hỏi hiện tại (không ghép lịch sử các lượt trước)
+        để truyền trực tiếp cho Cross-Encoder Reranker.
+        """
+        raw = (user_message or "").strip()
+        cleaned = cls.clean_text(raw) if trim_noise else raw
+        if not cleaned:
+            return ""
+        return cls.normalize_pronouns(cleaned)
 
     def build_contextual_query(
         self,
@@ -225,7 +260,7 @@ class HorizonQueryEmbedder:
             return vector, query_text
         return vector
 
-# hàm lấy nhanh tiện lợi
+
 def get_message_embedding(
     user_message: str,
     db_path: Optional[Path] = DEFAULT_DB_PATH,

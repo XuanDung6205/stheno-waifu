@@ -300,7 +300,7 @@ def extract_memories(user_message: str , history: list[dict] | None = None) -> d
         "options": {
             "num_ctx": 3072,
             "temperature": 0,
-            "num_predict": 256
+            "num_predict": 512
         }
     }
 

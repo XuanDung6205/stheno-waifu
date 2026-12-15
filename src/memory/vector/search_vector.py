@@ -33,7 +33,7 @@ A_THIRD_PERSON_STANDALONE = (
     "chị", "cô", "chú", "bác", "ông", "bà",
     "bố", "ba", "mẹ", "má", "em gái", "chị gái", "anh trai",
     "bạn", "thằng", "nhỏ", "hắn", "nó", "cậu ấy", "cô nàng", "anh chàng",
-    "bảo",  # Tên riêng có trong DB
+    # Tên riêng có trong DB
 )
 
 # Danh từ chỉ vật/sự việc ghép với B -> unknown
@@ -204,13 +204,17 @@ def search_memories(
     db_path: Path = DEFAULT_DB_PATH,
     conversation_id: Optional[int] = None,
     prev_user_turns: int = 3,
-    user_top_k: int = 3,
-    stheno_top_k: int = 2,
-    min_score: float = 0.65,
-    score_gap: float = 0.10,
+    user_top_k: int = 12,
+    stheno_top_k: int = 4,
+    min_score: float = 0.55,
     model_name: str = MODEL_NAME,
     embedder: Optional[HorizonQueryEmbedder] = None,
 ) -> dict[str, Any]:
+    """
+    Tầng lọc thô (Coarse Retrieval) bằng Vector Search:
+    Bóc toàn bộ ứng viên vượt ngưỡng min_score (tối đa user_top_k + stheno_top_k)
+    để chuyển sang MemoryRetriever chấm điểm chéo và lọc tinh.
+    """
     raw_message = (user_message or "").strip()
     if not raw_message:
         return {"query_text": "", "target_subjects": [], "min_score": 0.0, "results": []}
@@ -260,12 +264,8 @@ def search_memories(
                 _query_bucket(conn, query_blob, ("stheno",), min_score, stheno_top_k, model_name)
             )
 
+    # Sắp xếp giảm dần theo similarity, không cắt score_gap để giữ đủ ứng viên cho reranker
     results.sort(key=lambda x: x["similarity"], reverse=True)
-
-    # Cắt các kết quả phụ bị lệch quá score_gap điểm so với Top-1
-    if results and score_gap > 0:
-        top_score = results[0]["similarity"]
-        results = [r for r in results if (top_score - r["similarity"]) <= score_gap]
 
     return {
         "query_text": query_text,
