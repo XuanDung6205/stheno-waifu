@@ -206,7 +206,7 @@ def search_memories(
     prev_user_turns: int = 3,
     user_top_k: int = 12,
     stheno_top_k: int = 4,
-    min_score: float = 0.55,
+    min_score: float = 0.50,
     model_name: str = MODEL_NAME,
     embedder: Optional[HorizonQueryEmbedder] = None,
 ) -> dict[str, Any]:

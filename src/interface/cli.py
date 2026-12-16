@@ -1,3 +1,5 @@
+import argparse
+
 from src.core.conversation import Conversation
 from src.voice.voice_controller import SthenoVoice
 from src.voice.STT.microphone import MicrophoneSTT
@@ -20,19 +22,28 @@ def display_memories(memories: list[dict]):
 
 
 def main():
-    stt_engine = VietNoteEngine()
-    stt_engine.initialize()
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--text-only",
+        action="store_true",
+        help="Disable microphone input and voice output.",
+    )
+    args = parser.parse_args()
 
-    microphone = MicrophoneSTT(stt_engine)
+    microphone = None
+    omni_voice = None
+    if not args.text_only:
+        stt_engine = VietNoteEngine()
+        stt_engine.initialize()
+        microphone = MicrophoneSTT(stt_engine)
 
     conversation = Conversation(
         max_history_turns=10
     )
 
-    # nói
-    OmniVoice = SthenoVoice()
-    OmniVoice.initialize()
-
+    if not args.text_only:
+        omni_voice = SthenoVoice()
+        omni_voice.initialize()
 
     print("==============================")
     print("       STHENO CHAT")
@@ -47,19 +58,11 @@ def main():
 
             message = input("\nDũng: ").strip()
 
-            #/////////////////////////////////
-            # input("\nNhấn Enter để nói...")
-            result = microphone.listen_once()
-            # message = result.text.strip()
-            #////////////////////////////////
+            if not message and microphone is not None:
+                message = microphone.listen_once().text.strip()
 
             if not message:
                 print("[STT] Không nhận dạng được giọng nói.")
-                continue
-
-            # print(f"\nDũng: {message}")
-
-            if not message:
                 continue
 
             command = message.lower()
@@ -96,11 +99,11 @@ def main():
 
                 
 
-                # Voice output
-                try:
-                    OmniVoice.speak(response["content"])
-                except Exception as error:
-                    print(f"\n[VOICE ERROR] {error}")
+                if omni_voice is not None:
+                    try:
+                        omni_voice.speak(response["content"])
+                    except Exception as error:
+                        print(f"\n[VOICE ERROR] {error}")
 
                 # Display extracted memories
                 memories = response["memories"]

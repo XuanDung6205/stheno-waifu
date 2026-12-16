@@ -23,11 +23,8 @@ class MemoryRetriever:
         rerank_scores = self.reranker.rerank(query, docs)
 
         ranked = []
+        rejected = []
         for item, r_score in zip(candidates, rerank_scores):
-            # Gạt bỏ các memory nhiễu có điểm liên quan thấp
-            if r_score < min_score:
-                continue
-
             # Đồng bộ với cột 'importance' (thang 1-5) từ memory_repository
             raw_imp = item.get("importance", item.get("important", 3))
             imp_norm = min(max(float(raw_imp), 0.0) / 5.0, 1.0)
@@ -36,7 +33,31 @@ class MemoryRetriever:
             enriched = dict(item)
             enriched["rerank_score"] = r_score
             enriched["final_score"] = final_score
-            ranked.append(enriched)
+
+            if r_score < min_score:
+                rejected.append((enriched, f"rerank score dưới ngưỡng {min_score:.4f}"))
+            else:
+                ranked.append(enriched)
 
         ranked.sort(key=lambda x: x["final_score"], reverse=True)
-        return ranked[:top_n]
+        selected = ranked[:top_n]
+        rejected.extend(
+            (item, f"vượt quá giới hạn top_n={top_n}")
+            for item in ranked[top_n:]
+        )
+
+        print(f"\n========== RERANKER REJECTED ({len(rejected)}/{len(candidates)}) ==========")
+        if rejected:
+            for item, reason in rejected:
+                print(
+                    f"ID={item.get('id', 'N/A')} | "
+                    f"rerank={item['rerank_score']:.4f} | "
+                    f"final={item['final_score']:.4f} | "
+                    f"reason={reason} | "
+                    f"{item.get('content', '')}"
+                )
+        else:
+            print("No candidates rejected by reranker.")
+        print("===============================================================\n")
+
+        return selected

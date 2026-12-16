@@ -84,7 +84,7 @@ class Conversation:
             print("No raw memories found from vector search.")
         print("=====================================================")
 
-        rerank_query = self.embedder.normalize_single_query(message) or message
+        rerank_query = self.embedder.normalize_single_query(message, trim_noise=False) or message
         # Bước 2: Chấm điểm lại bằng Cross-Encoder reranker và lọc nhiễu
         memory_list = self.memoryRetriever.retrieve(
             query=rerank_query,
