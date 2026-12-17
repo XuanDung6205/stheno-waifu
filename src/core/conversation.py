@@ -86,6 +86,20 @@ class Conversation:
 
         rerank_query = self.embedder.normalize_single_query(message, trim_noise=False) or message
         # Bước 2: Chấm điểm lại bằng Cross-Encoder reranker và lọc nhiễu
+        current_msg = " ".join(message.split())
+        if len(current_msg.split()) < 8:
+            prev_user = next(
+                (
+                    " ".join(m["content"].split())
+                    for m in reversed(self.messages)
+                    if m.get("role") == "user" and m.get("content", "").strip()
+                ),
+                "",
+            )
+            rerank_query = f"{prev_user} | {current_msg}" if prev_user else current_msg
+        else:
+            rerank_query = current_msg
+        
         memory_list = self.memoryRetriever.retrieve(
             query=rerank_query,
             candidates=raw_memories,

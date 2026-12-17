@@ -1,17 +1,18 @@
 from .reranker.reranker import MemoryReranker
-
+_UNSET = object()
 
 class MemoryRetriever:
-    def __init__(self, reranker: MemoryReranker | None = None):
-        # Load model 1 lần duy nhất khi khởi tạo MemoryRetriever
-        self.reranker = reranker or MemoryReranker()
+    def __init__(self, reranker: MemoryReranker | None = _UNSET):
+        # Load model 1 lần duy nhất; nếu truyền tường minh reranker=None thì tắt reranker
+        self.reranker = MemoryReranker() if reranker is _UNSET else reranker
 
     def retrieve(
         self,
         query: str,
         candidates: list[dict],
         top_n: int = 4,
-        min_score: float = 0.35,
+        min_score: float = 0.50,
+        importance_weight: float = 0.05,
     ) -> list[dict]:
         if not candidates:
             return []
@@ -19,16 +20,20 @@ class MemoryRetriever:
         if self.reranker is None:
             return candidates[:top_n]
 
-        docs = [item.get("content", "") for item in candidates]
-        rerank_scores = self.reranker.rerank(query, docs)
+        q = (query or "").strip()
+        if not q:
+            return []
 
+        docs = [item.get("content", "") for item in candidates]
+        rerank_scores = self.reranker.rerank(q, docs)
+
+        rel_weight = 1.0 - importance_weight
         ranked = []
         rejected = []
         for item, r_score in zip(candidates, rerank_scores):
-            # Đồng bộ với cột 'importance' (thang 1-5) từ memory_repository
             raw_imp = item.get("importance", item.get("important", 3))
             imp_norm = min(max(float(raw_imp), 0.0) / 5.0, 1.0)
-            final_score = 0.85 * r_score + 0.15 * imp_norm
+            final_score = rel_weight * r_score + importance_weight * imp_norm
 
             enriched = dict(item)
             enriched["rerank_score"] = r_score
@@ -46,7 +51,20 @@ class MemoryRetriever:
             for item in ranked[top_n:]
         )
 
-        print(f"\n========== RERANKER REJECTED ({len(rejected)}/{len(candidates)}) ==========")
+        print(f"\n========== RERANKER QUERY ==========\n{q}")
+        print(f"---------- SELECTED ({len(selected)}/{len(candidates)}) ----------")
+        if selected:
+            for item in selected:
+                print(
+                    f"ID={item.get('id', 'N/A')} | "
+                    f"rerank={item['rerank_score']:.4f} | "
+                    f"final={item['final_score']:.4f} | "
+                    f"{item.get('content', '')}"
+                )
+        else:
+            print("No candidates passed threshold.")
+
+        print(f"---------- REJECTED ({len(rejected)}/{len(candidates)}) ----------")
         if rejected:
             for item, reason in rejected:
                 print(

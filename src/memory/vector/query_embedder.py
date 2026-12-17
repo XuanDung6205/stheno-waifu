@@ -137,16 +137,79 @@ class HorizonQueryEmbedder:
         return text
 
     @classmethod
-    def normalize_single_query(cls, user_message: str, trim_noise: bool = True) -> str:
+    def normalize_single_query(
+        cls,
+        user_message: str,
+        trim_noise: bool = False,
+        map_pronouns: bool = False,
+    ) -> str:
         """
-        Chuẩn hóa riêng câu hỏi hiện tại (không ghép lịch sử các lượt trước)
-        để truyền trực tiếp cho Cross-Encoder Reranker.
+        Chuẩn bị câu hỏi hiện tại cho Cross-Encoder Reranker v3.
+        Mặc định giữ nguyên đại từ tự nhiên (anh/em/bản thân) và từ phủ định/nghi vấn
+        (không/nào/đâu) khớp với format train/test của AITeamVN/Vietnamese_Reranker v3.
         """
-        raw = (user_message or "").strip()
-        cleaned = cls.clean_text(raw) if trim_noise else raw
-        if not cleaned:
+        text = re.sub(r"\s+", " ", (user_message or "")).strip()
+        if not text:
             return ""
-        return cls.normalize_pronouns(cleaned)
+        if trim_noise:
+            text = cls.clean_text(text)
+            if not text:
+                return ""
+        if map_pronouns:
+            text = cls.normalize_pronouns(text)
+        return text
+
+    @staticmethod
+    def build_reranker_query(
+        user_message: str,
+        db_path: Optional[Path] = None,
+        conversation_id: Optional[int] = None,
+        prev_user_turns: int = 1,
+        short_word_threshold: int = 8,
+        table_name: str = "messages",
+    ) -> str:
+        """
+        Tạo query tự nhiên cho Reranker v3:
+        - Không gọt từ khóa cuối câu, không thay đại từ anh/em.
+        - Chỉ nối thêm lượt user liền trước bằng ' | ' khi câu hiện tại ngắn (< 8 từ).
+        """
+        raw_current = (user_message or "").strip()
+        current = re.sub(r"\s+", " ", raw_current)
+        if not current:
+            return ""
+
+        parts: list[str] = []
+        if (
+            db_path is not None
+            and conversation_id is not None
+            and prev_user_turns > 0
+            and len(current.split()) < short_word_threshold
+        ):
+            with sqlite3.connect(str(db_path)) as conn:
+                rows = conn.execute(
+                    f"""
+                    SELECT content
+                    FROM {table_name}
+                    WHERE conversation_id = ? AND role = 'user'
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (conversation_id, prev_user_turns + 1),
+                ).fetchall()
+
+            history_msgs = [
+                re.sub(r"\s+", " ", r[0]).strip()
+                for r in reversed(rows)
+                if r[0] and r[0].strip()
+            ]
+            # Tránh lặp nếu tin nhắn hiện tại đã được lưu DB trước khi gọi hàm
+            if history_msgs and history_msgs[-1] == current:
+                history_msgs = history_msgs[:-1]
+
+            parts.extend(history_msgs[-prev_user_turns:])
+
+        parts.append(current)
+        return " | ".join(parts)
 
     def build_contextual_query(
         self,
