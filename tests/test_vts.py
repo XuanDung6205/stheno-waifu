@@ -5,7 +5,7 @@ import os
 import websockets
 
 VTS_URI = "ws://localhost:6205"
-PLUGIN_NAME = "SthenoController"
+PLUGIN_NAME = "Stheno LipSync Test"
 PLUGIN_DEVELOPER = "XuanDung"
 TOKEN_FILE = "vts_token.txt"
 

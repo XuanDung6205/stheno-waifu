@@ -130,6 +130,38 @@ class Database:
                         ON DELETE SET NULL
                 );
 
+
+                CREATE TABLE IF NOT EXISTS memory_aliases (
+
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+                    memory_id INTEGER NOT NULL,
+
+                    alias TEXT,
+
+                    created_at TEXT NOT NULL
+                        DEFAULT CURRENT_TIMESTAMP,
+
+                    FOREIGN KEY (memory_id)
+                        REFERENCES memories(id)
+                        ON DELETE CASCADE
+                );
+
+
+                CREATE INDEX IF NOT EXISTS
+                    idx_memory_aliases_memory_id
+
+                ON memory_aliases(memory_id);
+
+
+                CREATE INDEX IF NOT EXISTS
+                    idx_memory_aliases_alias
+
+                ON memory_aliases(alias);
+
+                
+
+
             """)
 
     def migrate(self):
@@ -156,6 +188,33 @@ class Database:
                 """)
 
                 print("[MIGRATION] Added memories.subject")
+
+            
+            # Add embedding column to memories
+            if "embedding" not in columns:
+                conn.execute("""
+                    ALTER TABLE memories
+                    ADD COLUMN embedding BLOB
+                """)
+
+                print("[MIGRATION] Added memories.embedding")
+
+            # Add embedding column to memory_aliases
+            alias_columns = {
+                row["name"]
+                for row in conn.execute(
+                    "PRAGMA table_info(memory_aliases)"
+                ).fetchall()
+            }
+
+            if "embedding" not in alias_columns:
+                conn.execute("""
+                    ALTER TABLE memory_aliases
+                    ADD COLUMN embedding BLOB
+                """)
+
+                print("[MIGRATION] Added memory_aliases.embedding")
+
 
 
 if __name__ == "__main__":
