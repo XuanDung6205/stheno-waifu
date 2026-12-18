@@ -1,0 +1,1951 @@
+{
+  "db": "D:\\VSCODE\\Stheno-waifu\\data\\stheno.db",
+  "threshold": 0.65,
+  "top_k": 5,
+  "mock": false,
+  "vector_results": [
+    {
+      "strategy": "alias_dash_content",
+      "n_docs": 100,
+      "metrics": {
+        "hit1": 0.9375,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.96875,
+        "pos_avg": 0.7835559509694576,
+        "neg_avg": 0.6187375206500292,
+        "margin": 0.16481843031942844,
+        "noise_max_avg": 0.48471297820409137,
+        "tp_thr": 30,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6821,
+              "text": "game xe tăng - Dũng thích chơi game World of Tanks (WotB)."
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.7361,
+              "text": "ba của Dũng - Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 22,
+              "score": 0.5854,
+              "text": "má của Dũng - Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng."
+            },
+            {
+              "id": 39,
+              "score": 0.5016,
+              "text": "Dũng rất quý mến Stheno."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 1412.8774000000703
+    },
+    {
+      "strategy": "alias_newline_content",
+      "n_docs": 100,
+      "metrics": {
+        "hit1": 0.9375,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.96875,
+        "pos_avg": 0.7849367465823889,
+        "neg_avg": 0.6215483183041215,
+        "margin": 0.16338842827826738,
+        "noise_max_avg": 0.49735769629478455,
+        "tp_thr": 30,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6947,
+              "text": "game xe tăng ↵ Dũng thích chơi game World of Tanks (WotB)."
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.7469,
+              "text": "ba của Dũng ↵ Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 22,
+              "score": 0.5935,
+              "text": "má của Dũng ↵ Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng."
+            },
+            {
+              "id": 39,
+              "score": 0.5016,
+              "text": "Dũng rất quý mến Stheno."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 1490.3126000008342
+    },
+    {
+      "strategy": "alias_colon_content",
+      "n_docs": 100,
+      "metrics": {
+        "hit1": 0.90625,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.953125,
+        "pos_avg": 0.7829058635979891,
+        "neg_avg": 0.6240951297804713,
+        "margin": 0.15881073381751776,
+        "noise_max_avg": 0.4906889498233795,
+        "tp_thr": 29,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6697,
+              "text": "game xe tăng: Dũng thích chơi game World of Tanks (WotB)."
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 18,
+              "score": 0.6577,
+              "text": "tính cách của Bảo: Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói."
+            },
+            {
+              "id": 21,
+              "score": 0.6423,
+              "text": "tính cách bố Dũng: Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 22,
+              "score": 0.5726,
+              "text": "tính cách mẹ Dũng: Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng."
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.7471,
+              "text": "ba của Dũng: Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 22,
+              "score": 0.5991,
+              "text": "má của Dũng: Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng."
+            },
+            {
+              "id": 39,
+              "score": 0.5016,
+              "text": "Dũng rất quý mến Stheno."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 1339.6525000007387
+    },
+    {
+      "strategy": "content_paren_alias",
+      "n_docs": 100,
+      "metrics": {
+        "hit1": 0.90625,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.953125,
+        "pos_avg": 0.7819208297878504,
+        "neg_avg": 0.6323547726497054,
+        "margin": 0.14956605713814497,
+        "noise_max_avg": 0.4903506239255269,
+        "tp_thr": 28,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6864,
+              "text": "Dũng thích chơi game World of Tanks (WotB). (game xe tăng)"
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 18,
+              "score": 0.6503,
+              "text": "Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói. (tính cách của Bảo)"
+            },
+            {
+              "id": 21,
+              "score": 0.6047,
+              "text": "Bố của Dũng rất nghiêm khắc. (tính cách bố Dũng)"
+            },
+            {
+              "id": 2,
+              "score": 0.5471,
+              "text": "Dũng yêu thích công nghệ, tư duy logic và thích tìm hiểu cách các hệ thống hoạt động phía sau. (đam mê công nghệ)"
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.6779,
+              "text": "Bố của Dũng rất nghiêm khắc. (ba của Dũng)"
+            },
+            {
+              "id": 22,
+              "score": 0.5581,
+              "text": "Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng. (má của Dũng)"
+            },
+            {
+              "id": 39,
+              "score": 0.5016,
+              "text": "Dũng rất quý mến Stheno."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 1537.8615000008722
+    },
+    {
+      "strategy": "content_all_aliases",
+      "n_docs": 38,
+      "metrics": {
+        "hit1": 0.90625,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.9479166666666666,
+        "pos_avg": 0.7520496975630522,
+        "neg_avg": 0.6010962184518576,
+        "margin": 0.1509534791111946,
+        "noise_max_avg": 0.4737679064273834,
+        "tp_thr": 26,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6359,
+              "text": "Dũng thích chơi game World of Tanks (WotB). | WotB, WoT Blitz, World of Tanks Blitz, game xe tăng"
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.6372,
+              "text": "Bố của Dũng rất nghiêm khắc. | ba của Dũng, cha của Dũng, tính cách bố Dũng"
+            },
+            {
+              "id": 22,
+              "score": 0.5408,
+              "text": "Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng. | má của Dũng, tính cách mẹ Dũng"
+            },
+            {
+              "id": 39,
+              "score": 0.5016,
+              "text": "Dũng rất quý mến Stheno."
+            }
+          ]
+        },
+        {
+          "query": "Dũng có thích ăn bánh mì không?",
+          "category": "disambig_owner",
+          "gold": [
+            14
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 29,
+              "score": 0.6927,
+              "text": "Stheno thích ăn bánh mì. | món ăn Stheno thích, Stheno thích ăn gì"
+            },
+            {
+              "id": 13,
+              "score": 0.6854,
+              "text": "Dũng thích khủng long."
+            },
+            {
+              "id": 14,
+              "score": 0.6801,
+              "text": "Dũng thích ăn các món Việt Nam gồm phở, bánh mì và cơm tấm. | món ăn Dũng thích, đồ ăn Việt Nam, Dũng thích ăn gì"
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 709.2143000008946
+    },
+    {
+      "strategy": "content_pipe_alias",
+      "n_docs": 100,
+      "metrics": {
+        "hit1": 0.875,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.9375,
+        "pos_avg": 0.8009523507207632,
+        "neg_avg": 0.6395987560972571,
+        "margin": 0.16135359462350607,
+        "noise_max_avg": 0.49346760908762616,
+        "tp_thr": 29,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6873,
+              "text": "Dũng thích chơi game World of Tanks (WotB). | game xe tăng"
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 18,
+              "score": 0.66,
+              "text": "Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói. | tính cách của Bảo"
+            },
+            {
+              "id": 21,
+              "score": 0.647,
+              "text": "Bố của Dũng rất nghiêm khắc. | tính cách bố Dũng"
+            },
+            {
+              "id": 22,
+              "score": 0.581,
+              "text": "Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng. | tính cách mẹ Dũng"
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.7199,
+              "text": "Bố của Dũng rất nghiêm khắc. | ba của Dũng"
+            },
+            {
+              "id": 22,
+              "score": 0.5842,
+              "text": "Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng. | má của Dũng"
+            },
+            {
+              "id": 39,
+              "score": 0.5016,
+              "text": "Dũng rất quý mến Stheno."
+            }
+          ]
+        },
+        {
+          "query": "Dũng có thích ăn bánh mì không?",
+          "category": "disambig_owner",
+          "gold": [
+            14
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 29,
+              "score": 0.7358,
+              "text": "Stheno thích ăn bánh mì. | Stheno thích ăn gì"
+            },
+            {
+              "id": 14,
+              "score": 0.7296,
+              "text": "Dũng thích ăn các món Việt Nam gồm phở, bánh mì và cơm tấm. | Dũng thích ăn gì"
+            },
+            {
+              "id": 13,
+              "score": 0.6854,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 1415.0645000008808
+    },
+    {
+      "strategy": "structured_label",
+      "n_docs": 100,
+      "metrics": {
+        "hit1": 0.84375,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.9114583333333334,
+        "pos_avg": 0.7452439125627279,
+        "neg_avg": 0.5741837173700333,
+        "margin": 0.17106019519269466,
+        "noise_max_avg": 0.46955657998720807,
+        "tp_thr": 28,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6506,
+              "text": "Từ khóa: game xe tăng ↵ Nội dung: Dũng thích chơi game World of Tanks (WotB)."
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 18,
+              "score": 0.6365,
+              "text": "Từ khóa: tính cách của Bảo ↵ Nội dung: Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói."
+            },
+            {
+              "id": 21,
+              "score": 0.6125,
+              "text": "Từ khóa: tính cách bố Dũng ↵ Nội dung: Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 22,
+              "score": 0.5343,
+              "text": "Từ khóa: tính cách mẹ Dũng ↵ Nội dung: Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng."
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.7145,
+              "text": "Từ khóa: ba của Dũng ↵ Nội dung: Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 22,
+              "score": 0.5618,
+              "text": "Từ khóa: má của Dũng ↵ Nội dung: Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng."
+            },
+            {
+              "id": 39,
+              "score": 0.5016,
+              "text": "Dũng rất quý mến Stheno."
+            }
+          ]
+        },
+        {
+          "query": "Dũng thích màu gì?",
+          "category": "disambig_owner",
+          "gold": [
+            15
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7886,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 13,
+              "score": 0.7753,
+              "text": "Dũng thích khủng long."
+            },
+            {
+              "id": 15,
+              "score": 0.7211,
+              "text": "Từ khóa: màu yêu thích của Dũng ↵ Nội dung: Dũng thích màu tím."
+            }
+          ]
+        },
+        {
+          "query": "Dũng có thích ăn bánh mì không?",
+          "category": "disambig_owner",
+          "gold": [
+            14
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 13,
+              "score": 0.6854,
+              "text": "Dũng thích khủng long."
+            },
+            {
+              "id": 16,
+              "score": 0.6703,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 14,
+              "score": 0.6563,
+              "text": "Từ khóa: Dũng thích ăn gì ↵ Nội dung: Dũng thích ăn các món Việt Nam gồm phở, bánh mì và cơm tấm."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 1673.2147999991867
+    },
+    {
+      "strategy": "alias_only",
+      "n_docs": 100,
+      "metrics": {
+        "hit1": 0.8125,
+        "hit3": 0.96875,
+        "hit5": 1.0,
+        "mrr": 0.8932291666666666,
+        "pos_avg": 0.8061977010220289,
+        "neg_avg": 0.641356392763555,
+        "margin": 0.16484130825847387,
+        "noise_max_avg": 0.5444458325703939,
+        "tp_thr": 30,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "tình hình ĐATN của Dũng sao rồi?",
+          "category": "alias_synonym",
+          "gold": [
+            6
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 5,
+              "score": 0.7373,
+              "text": "tình trạng học tập của Dũng"
+            },
+            {
+              "id": 6,
+              "score": 0.6258,
+              "text": "ĐATN"
+            },
+            {
+              "id": 22,
+              "score": 0.5611,
+              "text": "má của Dũng"
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 18,
+              "score": 0.8435,
+              "text": "tính cách của Bảo"
+            },
+            {
+              "id": 21,
+              "score": 0.8087,
+              "text": "tính cách bố Dũng"
+            },
+            {
+              "id": 22,
+              "score": 0.7163,
+              "text": "tính cách mẹ Dũng"
+            }
+          ]
+        },
+        {
+          "query": "Dũng có đang đi intern ở công ty nào không?",
+          "category": "alias_synonym",
+          "gold": [
+            7
+          ],
+          "rank": 4,
+          "top3": [
+            {
+              "id": 5,
+              "score": 0.6289,
+              "text": "tình trạng học tập của Dũng"
+            },
+            {
+              "id": 38,
+              "score": 0.5972,
+              "text": "Dũng vừa phát triển một dự án nhỏ."
+            },
+            {
+              "id": 8,
+              "score": 0.5406,
+              "text": "việc làm Backend"
+            }
+          ]
+        },
+        {
+          "query": "bạn thân của Dũng tính cách ra sao?",
+          "category": "disambig_owner",
+          "gold": [
+            18
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 23,
+              "score": 0.6803,
+              "text": "chị gái của Dũng"
+            },
+            {
+              "id": 21,
+              "score": 0.6768,
+              "text": "tính cách bố Dũng"
+            },
+            {
+              "id": 18,
+              "score": 0.6744,
+              "text": "tính cách của Bảo"
+            }
+          ]
+        },
+        {
+          "query": "Dũng đang xây công trình gì trong Minecraft?",
+          "category": "content_heavy",
+          "gold": [
+            37
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 38,
+              "score": 0.7104,
+              "text": "Dũng vừa phát triển một dự án nhỏ."
+            },
+            {
+              "id": 37,
+              "score": 0.7063,
+              "text": "công trình Minecraft"
+            },
+            {
+              "id": 8,
+              "score": 0.5246,
+              "text": "việc làm Backend"
+            }
+          ]
+        },
+        {
+          "query": "Stheno có muốn phải dịch sang tiếng Việt không?",
+          "category": "content_heavy",
+          "gold": [
+            31
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 30,
+              "score": 0.8388,
+              "text": "Stheno nói tiếng Việt"
+            },
+            {
+              "id": 31,
+              "score": 0.7222,
+              "text": "Stheno không thích dịch"
+            },
+            {
+              "id": 28,
+              "score": 0.681,
+              "text": "Stheno thích trò chuyện cùng Dũng."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 788.4967000009055
+    },
+    {
+      "strategy": "content_only",
+      "n_docs": 38,
+      "metrics": {
+        "hit1": 0.8125,
+        "hit3": 0.96875,
+        "hit5": 1.0,
+        "mrr": 0.8916666666666667,
+        "pos_avg": 0.7938944660127163,
+        "neg_avg": 0.6528566097840667,
+        "margin": 0.14103785622864962,
+        "noise_max_avg": 0.5036300222078959,
+        "tp_thr": 26,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.7254,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.6232,
+              "text": "Dũng thích chơi game World of Tanks (WotB)."
+            },
+            {
+              "id": 13,
+              "score": 0.5731,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 18,
+              "score": 0.6133,
+              "text": "Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói."
+            },
+            {
+              "id": 2,
+              "score": 0.5635,
+              "text": "Dũng yêu thích công nghệ, tư duy logic và thích tìm hiểu cách các hệ thống hoạt động phía sau."
+            },
+            {
+              "id": 21,
+              "score": 0.5271,
+              "text": "Bố của Dũng rất nghiêm khắc."
+            }
+          ]
+        },
+        {
+          "query": "má của Dũng có nghiêm khắc như ba không?",
+          "category": "alias_synonym",
+          "gold": [
+            22
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.6875,
+              "text": "Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 22,
+              "score": 0.5636,
+              "text": "Mẹ của Dũng ít nghiêm khắc hơn bố của Dũng."
+            },
+            {
+              "id": 4,
+              "score": 0.5235,
+              "text": "Dũng từng giải thành công và đạt Accepted (AC) cho một bài toán thuật toán rất khó."
+            }
+          ]
+        },
+        {
+          "query": "graph algorithm có phải thế mạnh của Dũng không?",
+          "category": "alias_synonym",
+          "gold": [
+            1
+          ],
+          "rank": 5,
+          "top3": [
+            {
+              "id": 4,
+              "score": 0.5812,
+              "text": "Dũng từng giải thành công và đạt Accepted (AC) cho một bài toán thuật toán rất khó."
+            },
+            {
+              "id": 17,
+              "score": 0.5501,
+              "text": "Dũng rất quý mến trợ lý AI Stheno."
+            },
+            {
+              "id": 2,
+              "score": 0.5467,
+              "text": "Dũng yêu thích công nghệ, tư duy logic và thích tìm hiểu cách các hệ thống hoạt động phía sau."
+            }
+          ]
+        },
+        {
+          "query": "Bảo thích con vật nào?",
+          "category": "cross_memory_alias",
+          "gold": [
+            20
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 13,
+              "score": 0.7513,
+              "text": "Dũng thích khủng long."
+            },
+            {
+              "id": 20,
+              "score": 0.7396,
+              "text": "Bạn thân của Dũng thích loài thỏ."
+            },
+            {
+              "id": 12,
+              "score": 0.7382,
+              "text": "Dũng thích cả chó và mèo, nhưng thích mèo hơn chó."
+            }
+          ]
+        },
+        {
+          "query": "bạn thân của Dũng tính cách ra sao?",
+          "category": "disambig_owner",
+          "gold": [
+            18
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 20,
+              "score": 0.8028,
+              "text": "Bạn thân của Dũng thích loài thỏ."
+            },
+            {
+              "id": 18,
+              "score": 0.7763,
+              "text": "Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói."
+            },
+            {
+              "id": 19,
+              "score": 0.663,
+              "text": "Bảo (bạn thân của Dũng) đang học TypeScript."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 9.38388571427952,
+      "embed_docs_total_ms": 416.4860000000772
+    }
+  ],
+  "reranker_results": [
+    {
+      "strategy": "content_all_aliases",
+      "n_docs": 197,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9464117575527795,
+        "neg_avg": 0.24196779802921797,
+        "margin": 0.7044439595235612,
+        "noise_max_avg": 0.001506418409518624,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 399.51940285713397
+    },
+    {
+      "strategy": "structured_label",
+      "n_docs": 489,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9465500623332802,
+        "neg_avg": 0.25895942830057045,
+        "margin": 0.6875906340327097,
+        "noise_max_avg": 0.002667118585941841,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 1060.0597771428252
+    },
+    {
+      "strategy": "alias_dash_content",
+      "n_docs": 489,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9725332900327717,
+        "neg_avg": 0.2915933214515337,
+        "margin": 0.6809399685812378,
+        "noise_max_avg": 0.0025814888504353986,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 913.7188400000014
+    },
+    {
+      "strategy": "alias_colon_content",
+      "n_docs": 489,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9708734838591495,
+        "neg_avg": 0.2917329787336312,
+        "margin": 0.6791405051255183,
+        "noise_max_avg": 0.004041313065694018,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 809.3640114285726
+    },
+    {
+      "strategy": "content_paren_alias",
+      "n_docs": 489,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9444794181811899,
+        "neg_avg": 0.2773158054394401,
+        "margin": 0.6671636127417495,
+        "noise_max_avg": 0.003233344538702549,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 1071.4541114285696
+    },
+    {
+      "strategy": "content_pipe_alias",
+      "n_docs": 489,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9338595166999979,
+        "neg_avg": 0.27632553113708297,
+        "margin": 0.657533985562915,
+        "noise_max_avg": 0.002441392208100313,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 994.043754285719
+    },
+    {
+      "strategy": "alias_newline_content",
+      "n_docs": 489,
+      "metrics": {
+        "hit1": 0.96875,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.984375,
+        "pos_avg": 0.9583412655490501,
+        "neg_avg": 0.325216507326845,
+        "margin": 0.6331247582222052,
+        "noise_max_avg": 0.004514823407936564,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "tình hình ĐATN của Dũng sao rồi?",
+          "category": "alias_synonym",
+          "gold": [
+            6
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 5,
+              "score": 0.6777,
+              "text": "tình trạng học tập của Dũng ↵ Dũng hiện là sinh viên đại học năm cuối."
+            },
+            {
+              "id": 6,
+              "score": 0.5952,
+              "text": "ĐATN ↵ Dũng đang thực hiện đồ án tốt nghiệp đại học."
+            },
+            {
+              "id": 21,
+              "score": 0.3619,
+              "text": "ba của Dũng ↵ Bố của Dũng rất nghiêm khắc."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 963.0643228571508
+    },
+    {
+      "strategy": "content_only",
+      "n_docs": 197,
+      "metrics": {
+        "hit1": 0.9375,
+        "hit3": 0.9375,
+        "hit5": 1.0,
+        "mrr": 0.953125,
+        "pos_avg": 0.880812898999621,
+        "neg_avg": 0.23656688722668404,
+        "margin": 0.6442460117729369,
+        "noise_max_avg": 0.0025423871047059433,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "tình hình ĐATN của Dũng sao rồi?",
+          "category": "alias_synonym",
+          "gold": [
+            6
+          ],
+          "rank": 4,
+          "top3": [
+            {
+              "id": 21,
+              "score": 0.3072,
+              "text": "Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 7,
+              "score": 0.1752,
+              "text": "Dũng hiện đang đi thực tập tại một công ty."
+            },
+            {
+              "id": 5,
+              "score": 0.0798,
+              "text": "Dũng hiện là sinh viên đại học năm cuối."
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 4,
+          "top3": [
+            {
+              "id": 2,
+              "score": 0.1871,
+              "text": "Dũng yêu thích công nghệ, tư duy logic và thích tìm hiểu cách các hệ thống hoạt động phía sau."
+            },
+            {
+              "id": 18,
+              "score": 0.1356,
+              "text": "Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói."
+            },
+            {
+              "id": 23,
+              "score": 0.0141,
+              "text": "Dũng có một người chị em gái rất hiền lành."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 252.07441999996914
+    },
+    {
+      "strategy": "alias_only",
+      "n_docs": 489,
+      "metrics": {
+        "hit1": 0.75,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.8541666666666666,
+        "pos_avg": 0.5797196360244656,
+        "neg_avg": 0.23385210332671535,
+        "margin": 0.34586753269775034,
+        "noise_max_avg": 0.17479255960703685,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "tình hình ĐATN của Dũng sao rồi?",
+          "category": "alias_synonym",
+          "gold": [
+            6
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 5,
+              "score": 0.7903,
+              "text": "tình trạng học tập của Dũng"
+            },
+            {
+              "id": 21,
+              "score": 0.0851,
+              "text": "tính cách bố Dũng"
+            },
+            {
+              "id": 6,
+              "score": 0.045,
+              "text": "ĐATN"
+            }
+          ]
+        },
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.545,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.0647,
+              "text": "game xe tăng"
+            },
+            {
+              "id": 20,
+              "score": 0.0057,
+              "text": "con vật Bảo thích"
+            }
+          ]
+        },
+        {
+          "query": "graph algorithm có phải thế mạnh của Dũng không?",
+          "category": "alias_synonym",
+          "gold": [
+            1
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 2,
+              "score": 0.0346,
+              "text": "đam mê công nghệ"
+            },
+            {
+              "id": 4,
+              "score": 0.0203,
+              "text": "Accepted bài thuật toán"
+            },
+            {
+              "id": 1,
+              "score": 0.0183,
+              "text": "graph algorithm"
+            }
+          ]
+        },
+        {
+          "query": "Dũng có định theo Java Backend sau khi ra trường không?",
+          "category": "alias_synonym",
+          "gold": [
+            8
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 1,
+              "score": 0.3137,
+              "text": "ngôn ngữ lập trình yêu thích"
+            },
+            {
+              "id": 8,
+              "score": 0.0889,
+              "text": "Java Backend"
+            },
+            {
+              "id": 19,
+              "score": 0.0675,
+              "text": "bạn thân học lập trình"
+            }
+          ]
+        },
+        {
+          "query": "dự án AI offline Dũng đang làm tên là gì?",
+          "category": "alias_synonym",
+          "gold": [
+            9
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 38,
+              "score": 0.6998,
+              "text": "Dũng vừa phát triển một dự án nhỏ."
+            },
+            {
+              "id": 6,
+              "score": 0.1214,
+              "text": "làm đồ án"
+            },
+            {
+              "id": 9,
+              "score": 0.025,
+              "text": "AI offline"
+            }
+          ]
+        },
+        {
+          "query": "Dũng thích màu gì?",
+          "category": "disambig_owner",
+          "gold": [
+            15
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 27,
+              "score": 0.6482,
+              "text": "tím hay hồng"
+            },
+            {
+              "id": 15,
+              "score": 0.62,
+              "text": "màu yêu thích của Dũng"
+            },
+            {
+              "id": 16,
+              "score": 0.0155,
+              "text": "Dũng thích chơi game."
+            }
+          ]
+        },
+        {
+          "query": "bạn thân của Dũng tính cách ra sao?",
+          "category": "disambig_owner",
+          "gold": [
+            18
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 28,
+              "score": 0.0348,
+              "text": "Stheno thích trò chuyện cùng Dũng."
+            },
+            {
+              "id": 18,
+              "score": 0.0256,
+              "text": "tính cách của Bảo"
+            },
+            {
+              "id": 23,
+              "score": 0.005,
+              "text": "em gái của Dũng"
+            }
+          ]
+        },
+        {
+          "query": "Dũng đang xây công trình gì trong Minecraft?",
+          "category": "content_heavy",
+          "gold": [
+            37
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 38,
+              "score": 0.9871,
+              "text": "Dũng vừa phát triển một dự án nhỏ."
+            },
+            {
+              "id": 16,
+              "score": 0.8122,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 37,
+              "score": 0.5636,
+              "text": "xây lâu đài MC"
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 384.7400428571876
+    }
+  ],
+  "e2e_results": [
+    {
+      "strategy": "content_all_aliases",
+      "n_docs": 175,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.95036891139436,
+        "neg_avg": 0.23705585805334756,
+        "margin": 0.7133130533410125,
+        "noise_max_avg": 0.0031212509927520085,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 328.13047142855277
+    },
+    {
+      "strategy": "alias_colon_content",
+      "n_docs": 394,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9722798556664632,
+        "neg_avg": 0.2913001280032538,
+        "margin": 0.6809797276632094,
+        "noise_max_avg": 0.003238388904033949,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 617.277005714329
+    },
+    {
+      "strategy": "alias_dash_content",
+      "n_docs": 394,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9710169654241899,
+        "neg_avg": 0.30099137668917425,
+        "margin": 0.6700255887350156,
+        "noise_max_avg": 0.0056041458918330775,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 632.9380228571348
+    },
+    {
+      "strategy": "structured_label",
+      "n_docs": 394,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9490084142087267,
+        "neg_avg": 0.28150093868528003,
+        "margin": 0.6675074755234468,
+        "noise_max_avg": 0.002990192909396209,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 675.0379942856982
+    },
+    {
+      "strategy": "content_paren_alias",
+      "n_docs": 394,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.9338803247767411,
+        "neg_avg": 0.2675905611477064,
+        "margin": 0.6662897636290346,
+        "noise_max_avg": 0.00422182963869772,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 639.1242885714227
+    },
+    {
+      "strategy": "alias_newline_content",
+      "n_docs": 394,
+      "metrics": {
+        "hit1": 1.0,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 1.0,
+        "pos_avg": 0.966153815622828,
+        "neg_avg": 0.3084505047772628,
+        "margin": 0.6577033108455651,
+        "noise_max_avg": 0.005345191283173748,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [],
+      "ms_per_query": 590.0617171428166
+    },
+    {
+      "strategy": "content_pipe_alias",
+      "n_docs": 394,
+      "metrics": {
+        "hit1": 0.96875,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.984375,
+        "pos_avg": 0.9336982673836433,
+        "neg_avg": 0.2748726026877729,
+        "margin": 0.6588256646958703,
+        "noise_max_avg": 0.0026619417107374213,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "tình hình ĐATN của Dũng sao rồi?",
+          "category": "alias_synonym",
+          "gold": [
+            6
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 5,
+              "score": 0.2877,
+              "text": "Dũng hiện là sinh viên đại học năm cuối. | tình trạng học tập của Dũng"
+            },
+            {
+              "id": 6,
+              "score": 0.2264,
+              "text": "Dũng đang thực hiện đồ án tốt nghiệp đại học. | ĐATN"
+            },
+            {
+              "id": 7,
+              "score": 0.0528,
+              "text": "Dũng hiện đang đi thực tập tại một công ty. | thực tập sinh"
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 598.7492571428447
+    },
+    {
+      "strategy": "content_only",
+      "n_docs": 175,
+      "metrics": {
+        "hit1": 0.9375,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.9635416666666666,
+        "pos_avg": 0.8700250316606455,
+        "neg_avg": 0.23494795347935912,
+        "margin": 0.6350770781812866,
+        "noise_max_avg": 0.0037713958178997916,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "tình hình ĐATN của Dũng sao rồi?",
+          "category": "alias_synonym",
+          "gold": [
+            6
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 7,
+              "score": 0.116,
+              "text": "Dũng hiện đang đi thực tập tại một công ty."
+            },
+            {
+              "id": 5,
+              "score": 0.0758,
+              "text": "Dũng hiện là sinh viên đại học năm cuối."
+            },
+            {
+              "id": 6,
+              "score": 0.0751,
+              "text": "Dũng đang thực hiện đồ án tốt nghiệp đại học."
+            }
+          ]
+        },
+        {
+          "query": "ba Dũng tính cách thế nào?",
+          "category": "alias_synonym",
+          "gold": [
+            21
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 18,
+              "score": 0.1601,
+              "text": "Bảo là bạn thân của Dũng; Bảo là người tốt tính và ít nói."
+            },
+            {
+              "id": 21,
+              "score": 0.0269,
+              "text": "Bố của Dũng rất nghiêm khắc."
+            },
+            {
+              "id": 20,
+              "score": 0.0121,
+              "text": "Bạn thân của Dũng thích loài thỏ."
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 202.27184857145144
+    },
+    {
+      "strategy": "alias_only",
+      "n_docs": 394,
+      "metrics": {
+        "hit1": 0.78125,
+        "hit3": 1.0,
+        "hit5": 1.0,
+        "mrr": 0.8802083333333333,
+        "pos_avg": 0.5835049255865006,
+        "neg_avg": 0.22656633885634636,
+        "margin": 0.3569385867301542,
+        "noise_max_avg": 0.17008412883036436,
+        "tp_thr": 0,
+        "pos_total": 32,
+        "fp_thr": 0,
+        "noise_total": 3
+      },
+      "errors": [
+        {
+          "query": "tình hình ĐATN của Dũng sao rồi?",
+          "category": "alias_synonym",
+          "gold": [
+            6
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 5,
+              "score": 0.7828,
+              "text": "tình trạng học tập của Dũng"
+            },
+            {
+              "id": 6,
+              "score": 0.045,
+              "text": "ĐATN"
+            },
+            {
+              "id": 38,
+              "score": 0.0212,
+              "text": "Dũng vừa phát triển một dự án nhỏ."
+            }
+          ]
+        },
+        {
+          "query": "con game xe tăng Dũng hay chơi tên gì?",
+          "category": "alias_synonym",
+          "gold": [
+            32
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 16,
+              "score": 0.5014,
+              "text": "Dũng thích chơi game."
+            },
+            {
+              "id": 32,
+              "score": 0.0704,
+              "text": "game xe tăng"
+            },
+            {
+              "id": 13,
+              "score": 0.0053,
+              "text": "Dũng thích khủng long."
+            }
+          ]
+        },
+        {
+          "query": "graph algorithm có phải thế mạnh của Dũng không?",
+          "category": "alias_synonym",
+          "gold": [
+            1
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 6,
+              "score": 0.0344,
+              "text": "làm đồ án"
+            },
+            {
+              "id": 4,
+              "score": 0.0199,
+              "text": "thành tích giải thuật toán"
+            },
+            {
+              "id": 1,
+              "score": 0.0188,
+              "text": "đồ thị"
+            }
+          ]
+        },
+        {
+          "query": "dự án AI offline Dũng đang làm tên là gì?",
+          "category": "alias_synonym",
+          "gold": [
+            9
+          ],
+          "rank": 3,
+          "top3": [
+            {
+              "id": 38,
+              "score": 0.6998,
+              "text": "Dũng vừa phát triển một dự án nhỏ."
+            },
+            {
+              "id": 6,
+              "score": 0.1214,
+              "text": "làm đồ án"
+            },
+            {
+              "id": 9,
+              "score": 0.025,
+              "text": "AI offline"
+            }
+          ]
+        },
+        {
+          "query": "Dũng thích màu gì?",
+          "category": "disambig_owner",
+          "gold": [
+            15
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 27,
+              "score": 0.6482,
+              "text": "tím hay hồng"
+            },
+            {
+              "id": 15,
+              "score": 0.62,
+              "text": "màu yêu thích của Dũng"
+            },
+            {
+              "id": 16,
+              "score": 0.0155,
+              "text": "Dũng thích chơi game."
+            }
+          ]
+        },
+        {
+          "query": "bạn thân của Dũng tính cách ra sao?",
+          "category": "disambig_owner",
+          "gold": [
+            18
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 28,
+              "score": 0.0348,
+              "text": "Stheno thích trò chuyện cùng Dũng."
+            },
+            {
+              "id": 18,
+              "score": 0.0256,
+              "text": "tính cách của Bảo"
+            },
+            {
+              "id": 23,
+              "score": 0.005,
+              "text": "em gái của Dũng"
+            }
+          ]
+        },
+        {
+          "query": "Dũng đang xây công trình gì trong Minecraft?",
+          "category": "content_heavy",
+          "gold": [
+            37
+          ],
+          "rank": 2,
+          "top3": [
+            {
+              "id": 38,
+              "score": 0.9847,
+              "text": "Dũng vừa phát triển một dự án nhỏ."
+            },
+            {
+              "id": 37,
+              "score": 0.7692,
+              "text": "xây lâu đài MC"
+            },
+            {
+              "id": 6,
+              "score": 0.6574,
+              "text": "làm đồ án"
+            }
+          ]
+        }
+      ],
+      "ms_per_query": 323.1306028571063
+    }
+  ]
+}

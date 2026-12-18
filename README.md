@@ -14,3 +14,5 @@ ollama create stheno-qwen:test -f ModelfileCopy.qwen35
 ollama create stheno-waifu-4b -f Modelfile.qwen35Cute.4b
 
 thử nghiệm trên RTX 4060 8GB VRAM
+
+Khi thêm memory mới mà chưa có dòng nào trong memory_aliases, nhớ chạy embed_existing_memory_alias.py --only-missing --sync-missing

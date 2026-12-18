@@ -161,29 +161,57 @@ def _query_bucket(
     subjects: tuple[str, ...],
     min_score: float,
     limit: int,
-    model_name: str,
 ) -> list[dict[str, Any]]:
     if limit <= 0 or not subjects:
         return []
 
     placeholders = ",".join("?" for _ in subjects)
     sql = f"""
+        WITH scored AS MATERIALIZED (
+            SELECT
+                m.id,
+                m.category,
+                m.subject,
+                m.content,
+                m.importance,
+                ma.id AS alias_id,
+                ma.alias AS matched_alias,
+                (1.0 - vec_distance_cosine(ma.embedding, ?)) AS raw_sim
+            FROM memory_aliases ma
+            JOIN memories m ON m.id = ma.memory_id
+            WHERE ma.embedding IS NOT NULL
+              AND length(ma.embedding) = ?
+              AND m.subject IN ({placeholders})
+        ),
+        ranked AS (
+            SELECT
+                id,
+                category,
+                subject,
+                content,
+                importance,
+                matched_alias,
+                raw_sim,
+                ROW_NUMBER() OVER (
+                    PARTITION BY id
+                    ORDER BY raw_sim DESC, alias_id ASC
+                ) AS rn
+            FROM scored
+        )
         SELECT
-            m.id,
-            m.category,
-            m.subject,
-            m.content,
-            m.importance,
-            ROUND(1.0 - vec_distance_cosine(e.data_vector, ?), 4) AS similarity
-        FROM memories m
-        JOIN memory_embeddings e ON e.memory_id = m.id
-        WHERE e.model_name = ?
-          AND m.subject IN ({placeholders})
-          AND (1.0 - vec_distance_cosine(e.data_vector, ?)) >= ?
-        ORDER BY similarity DESC
+            id,
+            category,
+            subject,
+            content,
+            importance,
+            matched_alias,
+            ROUND(raw_sim, 4) AS similarity
+        FROM ranked
+        WHERE rn = 1 AND raw_sim >= ?
+        ORDER BY raw_sim DESC
         LIMIT ?
     """
-    params = (query_blob, model_name, *subjects, query_blob, min_score, limit)
+    params = (query_blob, len(query_blob), *subjects, min_score, limit)
     rows = conn.execute(sql, params).fetchall()
 
     return [
@@ -194,9 +222,49 @@ def _query_bucket(
             "content": r["content"],
             "importance": int(r["importance"]),
             "similarity": float(r["similarity"]),
+            "matched_alias": r["matched_alias"],
         }
         for r in rows
     ]
+
+
+def _attach_rerank_docs(
+    conn: sqlite3.Connection,
+    results: list[dict[str, Any]],
+) -> None:
+    """Ghép động '{content} | {alias_1}, {alias_2}, ...' cho các ứng viên Top-K đưa sang Reranker."""
+    if not results:
+        return
+
+    mem_ids = list(dict.fromkeys(r["id"] for r in results))
+    placeholders = ",".join("?" for _ in mem_ids)
+    rows = conn.execute(
+        f"""
+        SELECT memory_id, alias
+        FROM memory_aliases
+        WHERE alias IS NOT NULL
+          AND TRIM(alias) != ''
+          AND memory_id IN ({placeholders})
+        ORDER BY memory_id ASC, id ASC
+        """,
+        mem_ids,
+    ).fetchall()
+
+    aliases_by_mem: dict[int, list[str]] = {}
+    for row in rows:
+        mid = int(row["memory_id"])
+        alias = str(row["alias"]).strip()
+        if alias:
+            aliases_by_mem.setdefault(mid, []).append(alias)
+
+    for item in results:
+        dedup_aliases = list(dict.fromkeys(aliases_by_mem.get(item["id"], [])))
+        item["aliases"] = dedup_aliases
+        item["rerank_doc"] = (
+            f"{item['content']} | {', '.join(dedup_aliases)}"
+            if dedup_aliases
+            else item["content"]
+        )
 
 
 def search_memories(
@@ -207,14 +275,15 @@ def search_memories(
     user_top_k: int = 12,
     stheno_top_k: int = 4,
     min_score: float = 0.50,
-    model_name: str = MODEL_NAME,
+    model_name: str = MODEL_NAME,  # giữ lại tham số để tương thích caller cũ (memory_aliases không lọc model_name)
     embedder: Optional[HorizonQueryEmbedder] = None,
 ) -> dict[str, Any]:
     """
-    Tầng lọc thô (Coarse Retrieval) bằng Vector Search:
-    Bóc toàn bộ ứng viên vượt ngưỡng min_score (tối đa user_top_k + stheno_top_k)
-    để chuyển sang MemoryRetriever chấm điểm chéo và lọc tinh.
+    Tầng lọc thô (Coarse Retrieval) bằng Vector Search trên bảng memory_aliases:
+    Bóc các ứng viên vượt ngưỡng min_score (lấy điểm cao nhất theo từng memory_id),
+    đồng thời gắn sẵn trường 'rerank_doc' để chuyển sang MemoryRetriever chấm điểm chéo.
     """
+    del model_name  # không sử dụng khi đọc từ memory_aliases
     raw_message = (user_message or "").strip()
     if not raw_message:
         return {"query_text": "", "target_subjects": [], "min_score": 0.0, "results": []}
@@ -256,13 +325,15 @@ def search_memories(
         non_stheno_subjs = tuple(s for s in target_subjects if s != "stheno")
         if non_stheno_subjs:
             results.extend(
-                _query_bucket(conn, query_blob, non_stheno_subjs, min_score, user_top_k, model_name)
+                _query_bucket(conn, query_blob, non_stheno_subjs, min_score, user_top_k)
             )
 
         if "stheno" in target_subjects:
             results.extend(
-                _query_bucket(conn, query_blob, ("stheno",), min_score, stheno_top_k, model_name)
+                _query_bucket(conn, query_blob, ("stheno",), min_score, stheno_top_k)
             )
+
+        _attach_rerank_docs(conn, results)
 
     # Sắp xếp giảm dần theo similarity, không cắt score_gap để giữ đủ ứng viên cho reranker
     results.sort(key=lambda x: x["similarity"], reverse=True)
@@ -308,7 +379,9 @@ if __name__ == "__main__":
             print("-> Không có memory nào vượt ngưỡng.")
             continue
         for idx, item in enumerate(out["results"], start=1):
+            alias_info = f" | alias='{item['matched_alias']}'" if item["matched_alias"] else ""
             print(
                 f"  #{idx} [{item['similarity']:.4f}] ({item['subject']}) "
-                f"ID={item['id']}: {item['content']}"
+                f"ID={item['id']}{alias_info}: {item['content']}"
             )
+            print(f"       rerank_doc: {item['rerank_doc']}")

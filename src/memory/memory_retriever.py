@@ -24,7 +24,7 @@ class MemoryRetriever:
         if not q:
             return []
 
-        docs = [item.get("content", "") for item in candidates]
+        docs = [item.get("rerank_doc", item.get("content", "")) for item in candidates]
         rerank_scores = self.reranker.rerank(q, docs)
 
         rel_weight = 1.0 - importance_weight
