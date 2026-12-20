@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Optional
 
@@ -17,16 +18,25 @@ DEFAULT_MODEL_PATH = DEFAULT_MODEL_DIR / "onnx" / "model_quantized.onnx"
 MAX_LENGTH = 256
 DEFAULT_INTRA_OP_THREADS = 2
 
-# Gọt lời chào / từ cảm thán ở đầu câu
+_GREETING = r"(?:xin\s+)?(?:chào|hello|hi|hey|alo|cảm\s+ơn|thanks|thank\s+you)"
+_VOCATIVE = r"(?:anh|em|stheno|dũng)"
+_TOD = r"buổi\s+(?:sáng|trưa|chiều|tối)"
+_PARTICLE = r"(?:nha|nhé|nhỉ|ơi|ạ)"
+_ACK = r"(?:ok|oke|okay|ừ|ừm|ờ|ờm|à|dạ|vâng)"
+
+# Gọt lời chào / từ cảm thán ở đầu câu (không nuốt đại từ chủ ngữ theo sau ok/ừ/dạ)
 RE_LEADING_FILLER = re.compile(
-    r"^(?:(?:xin\s+)?(?:chào|hello|hi|hey|alo|cảm\s+ơn|thanks|thank\s+you|ok|oke|ừ|ừm|dạ|vâng)"
-    r"(?:\s+(?:buổi\s+(?:sáng|trưa|chiều|tối)|anh|em|stheno|dũng|nha|nhé|nhỉ|ơi|ạ))*[\s,!?.~]*)+",
+    rf"^(?:(?:"
+    rf"{_GREETING}(?=$|[\s,!?.~])(?:\s+{_TOD})?(?:\s+{_VOCATIVE}(?=$|[\s,!?.~]))?(?:\s+{_TOD})?(?:\s+{_PARTICLE}(?=$|[\s,!?.~]))*"
+    rf"|{_ACK}(?=$|[\s,!?.~])(?:\s+{_PARTICLE}(?=$|[\s,!?.~]))*"
+    rf"|{_VOCATIVE}\s+ơi(?=$|[\s,!?.~])"
+    rf")[\s,!?.~]*)+",
     re.IGNORECASE,
 )
 
-# Gọt từ để hỏi / tiểu từ ở cuối câu
+# Gọt từ để hỏi / tiểu từ ở cuối câu (chỉ dùng cho Vector Search khi trim_noise=True)
 RE_TRAILING_QUESTION = re.compile(
-    r"(?:\b(?:là\s+gì|gì\s+vậy|gì\s+thế|thế\s+nào|ra\s+sao|như\s+thế\s+nào|gì|nào|không|chưa|đâu|vậy|thế|nhé|nha|nhỉ|ạ)\b|[\?!.,~])+$",
+    r"(?:\s*(?:\b(?:là\s+gì|gì\s+vậy|gì\s+thế|thế\s+nào|ra\s+sao|như\s+thế\s+nào|gì|nào|không|chưa|đâu|vậy|thế|nhé|nha|nhỉ|ạ)\b|[\?!.,~]))+$",
     re.IGNORECASE,
 )
 
@@ -42,21 +52,40 @@ RE_REFLEXIVE_STHENO = re.compile(
     re.IGNORECASE,
 )
 
-# 2. "anh quên mất mình..." / "dũng nghĩ mình..." -> "Dũng <động từ> Dũng"
+# 2. "anh quên mình..." / "dũng nghĩ mình..." -> "Dũng <động từ> Dũng"
 RE_REFLEXIVE_USER = re.compile(
     rf"(?<!\w)(?:anh|dũng|tôi|tao)\s+({_REFLEXIVE_VERBS})\s+mình(?!\w)",
     re.IGNORECASE,
 )
 
-# 3. Đại từ ngôi 1 chỉ Dũng (sau khi đã xử lý xong phản thân)
+# 3. Đại từ ngôi 1 chỉ Dũng (loại trừ "tiếng Anh", "anh trai", "một mình", "chúng mình"...)
 RE_PRONOUN_USER = re.compile(
-    r"(?<!\w)(?:anh(?!\s+(?:ấy|đó|kia|này|nọ)\b)|mình|tôi|tao)(?!\w)",
+    r"(?<!\w)(?:"
+    r"(?<!\btiếng\s)(?<!\bmôn\s)(?<!\bnước\s)(?<!\bngười\s)(?<!\bchữ\s)(?<!\bông\s)(?<!\bthằng\s)(?<!\bbác\s)"
+    r"anh(?!\s+(?:ấy|đó|kia|này|nọ|ta|trai|họ|rể|cả|chàng|bạn)\b)"
+    r"|(?<!\bmột\s)(?<!\btự\s)(?<!\bchính\s)(?<!\bchúng\s)(?<!\btụi\s)(?<!\bbọn\s)mình"
+    r"|tôi|tao"
+    r")(?!\w)",
     re.IGNORECASE,
 )
 
-# 4. Đại từ ngôi 2 chỉ Stheno
+# 4. Đại từ ngôi 2 chỉ Stheno (loại trừ "em gái", "cậu bé", "chân mày"...)
 RE_PRONOUN_STHENO = re.compile(
-    r"(?<!\w)(?:em(?!\s+(?:ấy|đó|kia|này|nọ)\b)|cậu|mày)(?!\w)",
+    r"(?<!\w)(?:"
+    r"em(?!\s+(?:ấy|đó|kia|này|nọ|ta|gái|trai|họ|út|bé|nhỏ|dâu|rể)\b)"
+    r"|cậu(?!\s+(?:ấy|đó|kia|này|nọ|ta|bé|chủ|mợ|ruột|họ)\b)"
+    r"|(?<!\bchân\s)(?<!\blông\s)mày(?!\s+râu\b)"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+
+# Dấu hiệu câu cần nối thêm lượt user liền trước khi chưa qua resolve_coref
+RE_NEEDS_CONTEXT = re.compile(
+    r"(?<!\w)(?:"
+    r"nó|họ|đó|đấy|kia|ấy"
+    r"|(?:cái|món|con|phần|chỗ|việc|chuyện|người|bộ|thứ|lúc)\s+(?:đó|đấy|này|kia|ấy)"
+    r"|thế\s+còn|còn\s+nữa|còn\s+gì\s+nữa|rồi\s+sao|sao\s+thế|tại\s+sao\s+vậy|vậy\s+thì"
+    r")(?!\w)",
     re.IGNORECASE,
 )
 
@@ -117,99 +146,157 @@ class HorizonQueryEmbedder:
         return cls._instance
 
     @staticmethod
-    def clean_text(text: str) -> str:
-        """Gọt bỏ lời chào đầu câu và từ để hỏi dư thừa ở cuối câu."""
-        cleaned = RE_LEADING_FILLER.sub("", (text or "").strip()).strip()
+    def _collapse_spaces(text: str) -> str:
+        return re.sub(r"\s+", " ", (text or "")).strip()
+
+    @classmethod
+    def strip_leading_filler(cls, text: str) -> str:
+        """Chỉ gọt lời chào / từ đệm đầu câu; giữ nguyên từ để hỏi và mệnh đề chính."""
+        normalized = cls._collapse_spaces(text)
+        if not normalized:
+            return ""
+        return RE_LEADING_FILLER.sub("", normalized).strip()
+
+    @classmethod
+    def clean_text(cls, text: str) -> str:
+        """Gọt bỏ lời chào đầu câu và từ để hỏi dư thừa ở cuối câu (dùng cho Vector Search)."""
+        cleaned = cls.strip_leading_filler(text)
         cleaned = RE_TRAILING_QUESTION.sub("", cleaned).strip()
         return cleaned
 
-    @staticmethod
-    def normalize_pronouns(text: str) -> str:
+    @classmethod
+    def normalize_pronouns(cls, text: str) -> str:
         """
         Chuẩn hóa đại từ sang 'Dũng' / 'Stheno':
         - Ưu tiên bắt đại từ phản thân ('em có nhớ mình...' -> 'Stheno có nhớ Stheno...').
-        - Sau đó mới map các đại từ đứng độc lập còn lại (bỏ qua cụm chỉ định 'anh ấy', 'em kia'...).
+        - Sau đó map các đại từ đứng độc lập còn lại (bỏ qua 'tiếng Anh', 'em gái', 'một mình'...).
         """
-        text = RE_REFLEXIVE_STHENO.sub(r"Stheno \1 Stheno", text)
-        text = RE_REFLEXIVE_USER.sub(r"Dũng \1 Dũng", text)
-        text = RE_PRONOUN_USER.sub("Dũng", text)
-        text = RE_PRONOUN_STHENO.sub("Stheno", text)
-        return text
+        normalized = cls._collapse_spaces(text)
+        normalized = RE_REFLEXIVE_STHENO.sub(r"Stheno \1 Stheno", normalized)
+        normalized = RE_REFLEXIVE_USER.sub(r"Dũng \1 Dũng", normalized)
+        normalized = RE_PRONOUN_USER.sub("Dũng", normalized)
+        normalized = RE_PRONOUN_STHENO.sub("Stheno", normalized)
+        return normalized
 
     @classmethod
     def normalize_single_query(
         cls,
         user_message: str,
         trim_noise: bool = False,
-        map_pronouns: bool = False,
+        map_pronouns: bool = True,
+        strip_filler: bool = True,
     ) -> str:
         """
-        Chuẩn bị câu hỏi hiện tại cho Cross-Encoder Reranker v3.
-        Mặc định giữ nguyên đại từ tự nhiên (anh/em/bản thân) và từ phủ định/nghi vấn
-        (không/nào/đâu) khớp với format train/test của AITeamVN/Vietnamese_Reranker v3.
+        Chuẩn bị câu hỏi đơn cho Cross-Encoder AITeamVN/Vietnamese_Reranker (bản old):
+        - Mặc định map đại từ sang 'Dũng' / 'Stheno'.
+        - Mặc định giữ nguyên từ để hỏi (trim_noise=False), chỉ gọt lời chào/từ đệm đầu câu.
         """
-        text = re.sub(r"\s+", " ", (user_message or "")).strip()
+        text = cls._collapse_spaces(user_message)
         if not text:
             return ""
         if trim_noise:
             text = cls.clean_text(text)
-            if not text:
-                return ""
+        elif strip_filler:
+            text = cls.strip_leading_filler(text)
+        if not text:
+            return ""
         if map_pronouns:
             text = cls.normalize_pronouns(text)
         return text
 
-    @staticmethod
+    @classmethod
+    def _fetch_prev_user_messages(
+        cls,
+        db_path: Path,
+        conversation_id: int,
+        raw_current_for_dedup: str,
+        prev_user_turns: int,
+        table_name: str = "messages",
+    ) -> list[str]:
+        with closing(sqlite3.connect(str(db_path))) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT content
+                FROM {table_name}
+                WHERE conversation_id = ? AND role = 'user'
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (conversation_id, prev_user_turns + 1),
+            ).fetchall()
+
+        history_msgs = [
+            cls._collapse_spaces(r[0])
+            for r in reversed(rows)
+            if r[0] and r[0].strip()
+        ]
+        norm_raw = cls._collapse_spaces(raw_current_for_dedup)
+        # Tránh lặp nếu tin nhắn hiện tại đã được lưu vào DB trước khi gọi hàm
+        if history_msgs and history_msgs[-1] == norm_raw:
+            history_msgs = history_msgs[:-1]
+
+        return history_msgs[-prev_user_turns:]
+
+    @classmethod
     def build_reranker_query(
+        cls,
         user_message: str,
         db_path: Optional[Path] = None,
         conversation_id: Optional[int] = None,
         prev_user_turns: int = 1,
-        short_word_threshold: int = 8,
+        short_word_threshold: int = 3,
         table_name: str = "messages",
+        map_pronouns: bool = True,
+        strip_filler: bool = True,
+        allow_attach_prev: bool = True,
+        raw_user_message: Optional[str] = None,
     ) -> str:
         """
-        Tạo query tự nhiên cho Reranker v3:
-        - Không gọt từ khóa cuối câu, không thay đại từ anh/em.
-        - Chỉ nối thêm lượt user liền trước bằng ' | ' khi câu hiện tại ngắn (< 8 từ).
+        Tạo query tự nhiên cho AITeamVN/Vietnamese_Reranker (bản old):
+        - Không gọt từ để hỏi cuối câu, đổi ngôi 'Dũng' / 'Stheno'.
+        - Không dùng ' | '; chỉ nối lượt user liền trước bằng '. ' khi allow_attach_prev=True
+          và câu hiện tại rất ngắn (< 3 từ) hoặc có đại từ hồi chỉ.
         """
-        raw_current = (user_message or "").strip()
-        current = re.sub(r"\s+", " ", raw_current)
+        raw_current = cls._collapse_spaces(user_message)
+        if not raw_current:
+            return ""
+
+        current = cls.strip_leading_filler(raw_current) if strip_filler else raw_current
         if not current:
             return ""
 
         parts: list[str] = []
-        if (
-            db_path is not None
+        needs_context = (
+            allow_attach_prev
+            and db_path is not None
             and conversation_id is not None
             and prev_user_turns > 0
-            and len(current.split()) < short_word_threshold
-        ):
-            with sqlite3.connect(str(db_path)) as conn:
-                rows = conn.execute(
-                    f"""
-                    SELECT content
-                    FROM {table_name}
-                    WHERE conversation_id = ? AND role = 'user'
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """,
-                    (conversation_id, prev_user_turns + 1),
-                ).fetchall()
+            and (
+                len(current.split()) < short_word_threshold
+                or bool(RE_NEEDS_CONTEXT.search(current))
+            )
+        )
+        if needs_context:
+            dedup_target = raw_user_message if raw_user_message is not None else raw_current
+            prev_msgs = cls._fetch_prev_user_messages(
+                db_path=db_path,
+                conversation_id=conversation_id,
+                raw_current_for_dedup=dedup_target,
+                prev_user_turns=prev_user_turns,
+                table_name=table_name,
+            )
+            for msg in prev_msgs:
+                cleaned_prev = cls.strip_leading_filler(msg) if strip_filler else msg
+                if cleaned_prev and cleaned_prev != current:
+                    parts.append(cleaned_prev.rstrip(".?! "))
 
-            history_msgs = [
-                re.sub(r"\s+", " ", r[0]).strip()
-                for r in reversed(rows)
-                if r[0] and r[0].strip()
-            ]
-            # Tránh lặp nếu tin nhắn hiện tại đã được lưu DB trước khi gọi hàm
-            if history_msgs and history_msgs[-1] == current:
-                history_msgs = history_msgs[:-1]
+        prefix = ". ".join(parts)
+        combined = f"{prefix}. {current}" if prefix else current
 
-            parts.extend(history_msgs[-prev_user_turns:])
+        if map_pronouns:
+            combined = cls.normalize_pronouns(combined)
 
-        parts.append(current)
-        return " | ".join(parts)
+        return combined
 
     def build_contextual_query(
         self,
@@ -220,49 +307,39 @@ class HorizonQueryEmbedder:
         table_name: str = "messages",
         map_pronouns: bool = True,
         trim_noise: bool = True,
+        raw_user_message: Optional[str] = None,
     ) -> str:
         """
-        Làm sạch câu hiện tại, ghép thêm tối đa `prev_user_turns` câu user liền trước
-        (nếu câu hiện tại ngắn) và chuẩn hóa đại từ Dũng/Stheno.
+        Tạo query cho Vector Search: làm sạch câu hiện tại, ghép thêm tối đa `prev_user_turns`
+        câu user liền trước (nếu câu hiện tại ngắn) và chuẩn hóa đại từ Dũng/Stheno.
         """
-        raw_current = (user_message or "").strip()
+        raw_current = self._collapse_spaces(user_message)
         current = self.clean_text(raw_current) if trim_noise else raw_current
         if not current:
             return ""
 
         parts: list[str] = []
-
         if (
             db_path is not None
             and conversation_id is not None
             and prev_user_turns > 0
             and len(current.split()) < 12
         ):
-            with sqlite3.connect(str(db_path)) as conn:
-                rows = conn.execute(
-                    f"""
-                    SELECT content
-                    FROM {table_name}
-                    WHERE conversation_id = ? AND role = 'user'
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """,
-                    (conversation_id, prev_user_turns + 1),
-                ).fetchall()
-
-            history_msgs = [r[0].strip() for r in reversed(rows) if r[0] and r[0].strip()]
-
-            # Tránh lặp nếu tin nhắn hiện tại đã được lưu vào DB trước khi gọi hàm
-            if history_msgs and history_msgs[-1] == raw_current:
-                history_msgs = history_msgs[:-1]
-
-            for msg in history_msgs[-prev_user_turns:]:
+            dedup_target = raw_user_message if raw_user_message is not None else raw_current
+            prev_msgs = self._fetch_prev_user_messages(
+                db_path=db_path,
+                conversation_id=conversation_id,
+                raw_current_for_dedup=dedup_target,
+                prev_user_turns=prev_user_turns,
+                table_name=table_name,
+            )
+            for msg in prev_msgs:
                 cleaned_hist = self.clean_text(msg) if trim_noise else msg
                 if cleaned_hist:
-                    parts.append(cleaned_hist)
+                    parts.append(cleaned_hist.rstrip(".?! "))
 
-        parts.append(current)
-        combined = ". ".join(p.rstrip(".?! ") for p in parts)
+        parts.append(current.rstrip(".?! "))
+        combined = ". ".join(parts)
 
         if map_pronouns:
             combined = self.normalize_pronouns(combined)
@@ -278,6 +355,7 @@ class HorizonQueryEmbedder:
         map_pronouns: bool = True,
         trim_noise: bool = True,
         return_query_text: bool = False,
+        raw_user_message: Optional[str] = None,
     ) -> np.ndarray | tuple[np.ndarray, str]:
         """
         Nhận tin nhắn của user và trả về vector embedding 1D (dtype=float32, L2-normalized).
@@ -289,6 +367,7 @@ class HorizonQueryEmbedder:
             prev_user_turns=prev_user_turns,
             map_pronouns=map_pronouns,
             trim_noise=trim_noise,
+            raw_user_message=raw_user_message,
         )
 
         if not query_text:
@@ -328,7 +407,7 @@ def get_message_embedding(
     user_message: str,
     db_path: Optional[Path] = DEFAULT_DB_PATH,
     conversation_id: Optional[int] = None,
-    prev_user_turns: int = 3,
+    prev_user_turns: int = 2,
 ) -> np.ndarray:
     embedder = HorizonQueryEmbedder.get_instance()
     return embedder.embed_message(
@@ -341,10 +420,10 @@ def get_message_embedding(
 
 def _get_similarity(item: dict) -> float:
     """Chuẩn hóa điểm tương đồng từ kết quả sqlite-vec (hỗ trợ cả similarity lẫn cosine distance)."""
-    if "similarity" in item and item["similarity"] is not None:
+    if item.get("similarity") is not None:
         return float(item["similarity"])
-    if "score" in item and item["score"] is not None:
+    if item.get("score") is not None:
         return float(item["score"])
-    if "distance" in item and item["distance"] is not None:
+    if item.get("distance") is not None:
         return 1.0 - float(item["distance"])
     return 0.0

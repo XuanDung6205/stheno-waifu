@@ -1,5 +1,7 @@
 from .reranker.reranker import MemoryReranker
+
 _UNSET = object()
+
 
 class MemoryRetriever:
     def __init__(self, reranker: MemoryReranker | None = _UNSET):
@@ -11,8 +13,9 @@ class MemoryRetriever:
         query: str,
         candidates: list[dict],
         top_n: int = 4,
-        min_score: float = 0.50,
+        min_score: float = 0.35,
         importance_weight: float = 0.05,
+        use_rerank_doc: bool = False,
     ) -> list[dict]:
         if not candidates:
             return []
@@ -24,14 +27,23 @@ class MemoryRetriever:
         if not q:
             return []
 
-        docs = [item.get("rerank_doc", item.get("content", "")) for item in candidates]
+        docs = [
+            ((item.get("rerank_doc") or item.get("content") or "").strip())
+            if use_rerank_doc
+            else ((item.get("content") or "").strip())
+            for item in candidates
+        ]
         rerank_scores = self.reranker.rerank(q, docs)
 
         rel_weight = 1.0 - importance_weight
         ranked = []
         rejected = []
         for item, r_score in zip(candidates, rerank_scores):
-            raw_imp = item.get("importance", item.get("important", 3))
+            raw_imp = item.get("importance")
+            if raw_imp is None:
+                raw_imp = item.get("important")
+            if raw_imp is None:
+                raw_imp = 3
             imp_norm = min(max(float(raw_imp), 0.0) / 5.0, 1.0)
             final_score = rel_weight * r_score + importance_weight * imp_norm
 
@@ -51,12 +63,24 @@ class MemoryRetriever:
             for item in ranked[top_n:]
         )
 
-        print(f"\n========== RERANKER QUERY ==========\n{q}")
+        doc_mode = "rerank_doc" if use_rerank_doc else "content"
+
+        def _fmt_sim(item: dict) -> str:
+            if item.get("similarity") is not None:
+                return f"sim={float(item['similarity']):.4f} | "
+            if item.get("distance") is not None:
+                return f"sim={1.0 - float(item['distance']):.4f} | "
+            return ""
+
+        print(
+            f"\n========== RERANKER QUERY (mode={doc_mode}, min={min_score:.2f}) ==========\n{q}"
+        )
         print(f"---------- SELECTED ({len(selected)}/{len(candidates)}) ----------")
         if selected:
             for item in selected:
                 print(
                     f"ID={item.get('id', 'N/A')} | "
+                    f"{_fmt_sim(item)}"
                     f"rerank={item['rerank_score']:.4f} | "
                     f"final={item['final_score']:.4f} | "
                     f"{item.get('content', '')}"
@@ -69,6 +93,7 @@ class MemoryRetriever:
             for item, reason in rejected:
                 print(
                     f"ID={item.get('id', 'N/A')} | "
+                    f"{_fmt_sim(item)}"
                     f"rerank={item['rerank_score']:.4f} | "
                     f"final={item['final_score']:.4f} | "
                     f"reason={reason} | "

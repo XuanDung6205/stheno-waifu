@@ -3,11 +3,14 @@ import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_MODEL_DIR = PROJECT_ROOT / "models" / "vietnamese_reranker_int8"
+
 
 class MemoryReranker:
     def __init__(
         self,
-        model_dir: str | Path = "models/vietnamese_reranker_int8",
+        model_dir: str | Path = DEFAULT_MODEL_DIR,
         max_length: int = 192,
         num_threads: int = 4,
     ):
@@ -50,7 +53,18 @@ class MemoryReranker:
         if not q:
             return [0.0] * len(docs)
 
-        encodings = self.tokenizer.encode_batch([(q, (doc or "").strip()) for doc in docs])
+        valid_indices: list[int] = []
+        pairs: list[tuple[str, str]] = []
+        for idx, doc in enumerate(docs):
+            cleaned_doc = (doc or "").strip()
+            if cleaned_doc:
+                valid_indices.append(idx)
+                pairs.append((q, cleaned_doc))
+
+        if not pairs:
+            return [0.0] * len(docs)
+
+        encodings = self.tokenizer.encode_batch(pairs)
         input_ids = np.array([e.ids for e in encodings], dtype=np.int64)
         attention_mask = np.array([e.attention_mask for e in encodings], dtype=np.int64)
 
@@ -64,7 +78,11 @@ class MemoryReranker:
 
         logits = self.session.run(None, ort_inputs)[0].reshape(-1).astype(np.float64)
 
-        # Khớp công thức sigmoid lúc train/eval trên Kaggle và tránh overflow
+        # Áp dụng sigmoid chuẩn (clip [-30, 30] tránh overflow) cho raw logit của AITeamVN/Vietnamese_Reranker gốc
         clipped_logits = np.clip(logits, -30.0, 30.0)
-        scores = 1.0 / (1.0 + np.exp(-clipped_logits))
+        valid_scores = 1.0 / (1.0 + np.exp(-clipped_logits))
+
+        scores = np.zeros(len(docs), dtype=np.float64)
+        for idx, score in zip(valid_indices, valid_scores):
+            scores[idx] = float(score)
         return scores.tolist()

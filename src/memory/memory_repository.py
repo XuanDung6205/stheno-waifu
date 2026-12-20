@@ -1,6 +1,8 @@
 from pathlib import Path
 import sqlite3
 
+import numpy as np
+
 from src.memory.database import Database
 from src.memory.vector.embed_existing_memories import (
     DEFAULT_MODEL_PATH,
@@ -42,6 +44,38 @@ class MemoryRepository:
             self._model_version = emb_ver or sha256_file(self.model_path)[:16]
         return self._model_version
 
+    def _upsert_content_alias(
+        self,
+        conn: sqlite3.Connection,
+        memory_id: int,
+        vector_blob: bytes,
+    ) -> None:
+        """Đồng bộ embedding của content gốc (alias IS NULL) vào bảng memory_aliases.
+        Dùng SELECT/UPDATE thủ công vì SQLite UNIQUE không gộp các giá trị NULL."""
+        existing = conn.execute(
+            """
+            SELECT id
+            FROM memory_aliases
+            WHERE memory_id = ? AND alias IS NULL
+            LIMIT 1
+            """,
+            (memory_id,),
+        ).fetchone()
+
+        if existing is not None:
+            conn.execute(
+                "UPDATE memory_aliases SET embedding = ? WHERE id = ?",
+                (sqlite3.Binary(vector_blob), int(existing["id"])),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO memory_aliases (memory_id, alias, embedding)
+                VALUES (?, NULL, ?)
+                """,
+                (memory_id, sqlite3.Binary(vector_blob)),
+            )
+
     def _upsert_embedding(
         self,
         conn: sqlite3.Connection,
@@ -54,7 +88,7 @@ class MemoryRepository:
         # Bỏ qua bước chạy ONNX nếu hash và dimension hiện tại đã khớp
         existing = conn.execute(
             """
-            SELECT content_hash, dimension, length(data_vector) AS byte_len
+            SELECT content_hash, dimension, length(data_vector) AS byte_len, data_vector
             FROM memory_embeddings
             WHERE memory_id = ? AND model_name = ? AND model_version = ?
             LIMIT 1
@@ -67,6 +101,8 @@ class MemoryRepository:
             and existing["content_hash"] == content_hash
             and existing["byte_len"] == int(existing["dimension"]) * 4
         ):
+            # Vẫn đảm bảo memory_aliases có dòng content gốc
+            self._upsert_content_alias(conn, memory_id, bytes(existing["data_vector"]))
             return
 
         # Gọi trực tiếp embed_message của HorizonQueryEmbedder (tắt trim_noise & map_pronouns)
@@ -79,6 +115,10 @@ class MemoryRepository:
             trim_noise=False,
             return_query_text=False,
         )
+        # Ép chuẩn little-endian float32 khớp với search_vector.py
+        vector_arr = np.ascontiguousarray(vector, dtype="<f4")
+        vector_blob = vector_arr.tobytes()
+        dim = int(vector_arr.shape[0])
 
         conn.execute(
             """
@@ -102,13 +142,15 @@ class MemoryRepository:
                 memory_id,
                 self.model_name,
                 self.model_version,
-                int(vector.shape[0]),
-                sqlite3.Binary(vector.tobytes()),
+                dim,
+                sqlite3.Binary(vector_blob),
                 content_hash,
             ),
         )
 
-    # Lưu danh sách memories mới + tạo vector đồng bộ
+        self._upsert_content_alias(conn, memory_id, vector_blob)
+
+    # Lưu danh sách memories mới + tạo vector đồng bộ sang cả memory_embeddings và memory_aliases
     def save_memories(
         self,
         memories: list[dict],

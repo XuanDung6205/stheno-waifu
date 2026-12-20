@@ -29,11 +29,11 @@ A_AMBIGUOUS_PERSON = ("anh", "em")
 A_CLASSIFIERS = ("con", "người", "đứa", "đằng")
 
 # A3: Luôn là ngôi thứ 3 (other) dù đứng 1 mình hay ghép với B
+# Đã bỏ "nhỏ" để tránh bắt nhầm tính từ ("dự án nhỏ", "chuyện nhỏ")
 A_THIRD_PERSON_STANDALONE = (
     "chị", "cô", "chú", "bác", "ông", "bà",
     "bố", "ba", "mẹ", "má", "em gái", "chị gái", "anh trai",
-    "bạn", "thằng", "nhỏ", "hắn", "nó", "cậu ấy", "cô nàng", "anh chàng",
-    # Tên riêng có trong DB
+    "bạn", "thằng", "hắn", "nó", "cậu ấy", "cô nàng", "anh chàng",
 )
 
 # Danh từ chỉ vật/sự việc ghép với B -> unknown
@@ -68,27 +68,72 @@ def _compile_word_pattern(terms: tuple[str, ...]) -> re.Pattern[str]:
 
 RE_OTHER_COMPOUND = _compile_word_pattern(OTHER_COMPOUND_PHRASES)
 RE_OTHER_STANDALONE = _compile_word_pattern(A_THIRD_PERSON_STANDALONE)
+# Tên riêng viết hoa tách riêng (tránh "bảo" đụng động từ "em vừa bảo")
+RE_OTHER_PROPER_NAMES = re.compile(r"(?<!\w)(?:Bảo)(?!\w)")
 RE_UNKNOWN_COMPOUND = _compile_word_pattern(UNKNOWN_COMPOUND_PHRASES)
 RE_USER = _compile_word_pattern(("anh", "dũng", "tôi", "mình", "tao"))
 RE_STHENO = _compile_word_pattern(("em", "stheno", "cậu", "mày"))
 
-# Gọt lời chào / từ cảm thán ở đầu câu (chỉ cắt phần mở đầu, giữ nguyên vế hỏi phía sau)
-RE_LEADING_FILLER = re.compile(
-    r"^(?:(?:xin\s+)?(?:chào|hello|hi|hey|alo|cảm\s+ơn|thanks|thank\s+you|ok|oke|ừ|ừm|dạ|vâng)"
-    r"(?:\s+(?:buổi\s+(?:sáng|trưa|chiều|tối)|anh|em|stheno|dũng|nha|nhé|nhỉ|ơi|ạ))*[\s,!?.~]*)+",
+# Gọt "em" khi chỉ là khung giao tiếp/hỏi trí nhớ, GIỮ NGUYÊN "em thích gì", "em là ai"...
+# search_vector.py
+RE_STHENO_FRAMING_DROP_ALL = re.compile(
+    r"(?<!\w)(?:cho\s+em\s+hỏi|đố\s+em(?:\s+biết)?|em\s+đoán\s+xem)(?!\w)",
     re.IGNORECASE,
 )
 
-# Gọt từ để hỏi / tiểu từ ở cuối câu để vector sát với câu trần thuật trong DB
-RE_QUESTION_TAILS = re.compile(
-    r"(?:\b(?:là\s+gì|gì\s+vậy|gì\s+thế|thế\s+nào|ra\s+sao|như\s+thế\s+nào|vậy|thế|nhé|nha|nhỉ|ạ)\b|[\?!.,~])+$",
+RE_STHENO_FRAMING_PRONOUN = re.compile(
+    r"(?<!\w)em(?=\s+(?:có\s+)?(?:nhớ|biết|nghĩ|thấy|đoán|xem|giúp|"
+    r"vừa\s+(?:nói|kể|nhắc|gợi\s+ý|đề\s+xuất|bảo)|ơi)(?!\w))",
     re.IGNORECASE,
 )
+RE_STHENO_TRAILING_ADDR = re.compile(
+    r"(?<!\w)(nhé|nha|nhỉ|hả|không|ạ|nè|ơi)\s+em(?!\w)",
+    re.IGNORECASE,
+)
+
+# Gọt lời chào / từ cảm thán ở đầu câu (chỉ cắt phần mở đầu, giữ nguyên vế hỏi phía sau)
+_GREETING = r"(?:xin\s+)?(?:chào|hello|hi|hey|alo|cảm\s+ơn|thanks|thank\s+you)"
+_VOCATIVE = r"(?:anh|em|stheno|dũng)"
+_TOD = r"buổi\s+(?:sáng|trưa|chiều|tối)"
+_PARTICLE = r"(?:nha|nhé|nhỉ|ơi|ạ)"
+_ACK = r"(?:ok|oke|okay|ừ|ừm|ờ|ờm|à|dạ|vâng)"
+
+RE_LEADING_FILLER = re.compile(
+    rf"^(?:(?:"
+    rf"{_GREETING}(?=$|[\s,!?.~])(?:\s+{_TOD})?(?:\s+{_VOCATIVE}(?=$|[\s,!?.~]))?(?:\s+{_TOD})?(?:\s+{_PARTICLE}(?=$|[\s,!?.~]))*"
+    rf"|{_ACK}(?=$|[\s,!?.~])(?:\s+{_PARTICLE}(?=$|[\s,!?.~]))*"
+    rf"|{_VOCATIVE}\s+ơi(?=$|[\s,!?.~])"
+    rf")[\s,!?.~]*)+",
+    re.IGNORECASE,
+)
+
+# Gọt từ để hỏi / tiểu từ ở cuối câu (có \s* để gọt chuỗi nhiều từ như "là gì vậy nhé?")
+RE_QUESTION_TAILS = re.compile(
+    r"(?:\s*(?:\b(?:là\s+gì|gì\s+vậy|gì\s+thế|thế\s+nào|ra\s+sao|như\s+thế\s+nào|vậy|thế|nhé|nha|nhỉ|ạ)\b|[\?!.,~]))+$",
+    re.IGNORECASE,
+)
+
+
+def strip_assistant_framing(text: str) -> str:
+    """Loại bỏ đại từ 'em' dùng như khung giao tiếp để không kéo lệch sang subject='stheno'."""
+    s = RE_STHENO_FRAMING_DROP_ALL.sub(" ", text or "")
+    s = RE_STHENO_FRAMING_PRONOUN.sub(" ", s)
+    s = RE_STHENO_TRAILING_ADDR.sub(r"\1", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _split_coref_prefix(text: str) -> tuple[str, str]:
+    """Tách '<entity> | <câu gốc>' nếu resolve_coref đã ghép sẵn."""
+    prefix, sep, body = (text or "").partition(" | ")
+    if sep:
+        return prefix.strip(), body.strip()
+    return "", (text or "").strip()
 
 
 def clean_query_for_embedding(text: str) -> str:
-    """Gọt lời chào đầu câu và từ để hỏi đuôi câu. Trả về rỗng nếu câu chỉ có lời chào."""
+    """Gọt lời chào đầu câu, khung giao tiếp 'em nhớ/vừa nói' và từ để hỏi đuôi câu."""
     cleaned = RE_LEADING_FILLER.sub("", (text or "").strip()).strip()
+    cleaned = strip_assistant_framing(cleaned)
     cleaned = RE_QUESTION_TAILS.sub("", cleaned).strip()
     return cleaned
 
@@ -96,10 +141,12 @@ def clean_query_for_embedding(text: str) -> str:
 def detect_target_subjects(raw_message: str) -> tuple[str, ...]:
     """
     Phân tích chủ thể được nhắc tới trong câu gốc theo thứ tự ưu tiên:
+    0. Tách phần prefix '<entity> | ' và loại bỏ 'em' giao tiếp.
     1. Che các cụm ghép A+B ('anh ấy', 'chú kia', 'cái đó'...) trước để tránh bắt nhầm 'anh'/'em'.
-    2. Bắt các đại từ đứng độc lập còn lại.
+    2. Bắt các đại từ đứng độc lập và tên riêng còn lại.
     """
-    text = (raw_message or "").strip()
+    _, body = _split_coref_prefix(raw_message)
+    text = strip_assistant_framing(body)
     if not text:
         return ("user", "other", "stheno", "unknown")
 
@@ -116,8 +163,8 @@ def detect_target_subjects(raw_message: str) -> tuple[str, ...]:
         has_unknown = True
         text = RE_UNKNOWN_COMPOUND.sub(" ", text)
 
-    # Bước 3: Kiểm tra ngôi thứ 3 đứng một mình ("chị", "bố", "thằng", "Bảo"...)
-    if RE_OTHER_STANDALONE.search(text):
+    # Bước 3: Kiểm tra ngôi thứ 3 đứng một mình ("chị", "bố", "thằng"...) và tên riêng ("Bảo")
+    if RE_OTHER_STANDALONE.search(text) or RE_OTHER_PROPER_NAMES.search(text):
         has_other = True
 
     # Bước 4: Kiểm tra Dũng (user) và Stheno (stheno) trên phần text đã loại bỏ cụm A+B
@@ -271,7 +318,7 @@ def search_memories(
     user_message: str,
     db_path: Path = DEFAULT_DB_PATH,
     conversation_id: Optional[int] = None,
-    prev_user_turns: int = 3,
+    prev_user_turns: int = 0,  # EntityTracker đã xử lý ngữ cảnh đa lượt
     user_top_k: int = 12,
     stheno_top_k: int = 4,
     min_score: float = 0.50,
@@ -289,7 +336,15 @@ def search_memories(
         return {"query_text": "", "target_subjects": [], "min_score": 0.0, "results": []}
 
     target_subjects = detect_target_subjects(raw_message)
-    cleaned_for_embed = clean_query_for_embedding(raw_message)
+    prefix, body = _split_coref_prefix(raw_message)
+    cleaned_body = clean_query_for_embedding(body)
+
+    if prefix and cleaned_body:
+        cleaned_for_embed = f"{prefix} | {cleaned_body}"
+    elif prefix:
+        cleaned_for_embed = prefix
+    else:
+        cleaned_for_embed = cleaned_body
 
     # Nếu câu chỉ toàn lời chào/từ đệm (ví dụ: "chào em nhé"), trả về rỗng ngay
     if not cleaned_for_embed:
@@ -385,3 +440,5 @@ if __name__ == "__main__":
                 f"ID={item['id']}{alias_info}: {item['content']}"
             )
             print(f"       rerank_doc: {item['rerank_doc']}")
+
+            
