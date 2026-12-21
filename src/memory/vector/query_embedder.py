@@ -24,12 +24,15 @@ _TOD = r"buổi\s+(?:sáng|trưa|chiều|tối)"
 _PARTICLE = r"(?:nha|nhé|nhỉ|ơi|ạ)"
 _ACK = r"(?:ok|oke|okay|ừ|ừm|ờ|ờm|à|dạ|vâng)"
 
+_FRAMING_LEAD = r"(?:cho\s+em\s+hỏi|đố\s+em(?:\s+biết)?|em\s+đoán\s+xem)"
+
 # Gọt lời chào / từ cảm thán ở đầu câu (không nuốt đại từ chủ ngữ theo sau ok/ừ/dạ)
 RE_LEADING_FILLER = re.compile(
     rf"^(?:(?:"
     rf"{_GREETING}(?=$|[\s,!?.~])(?:\s+{_TOD})?(?:\s+{_VOCATIVE}(?=$|[\s,!?.~]))?(?:\s+{_TOD})?(?:\s+{_PARTICLE}(?=$|[\s,!?.~]))*"
     rf"|{_ACK}(?=$|[\s,!?.~])(?:\s+{_PARTICLE}(?=$|[\s,!?.~]))*"
     rf"|{_VOCATIVE}\s+ơi(?=$|[\s,!?.~])"
+    rf"|{_FRAMING_LEAD}(?=$|[\s,!?.~])(?:\s+{_PARTICLE}(?=$|[\s,!?.~]))*"
     rf")[\s,!?.~]*)+",
     re.IGNORECASE,
 )

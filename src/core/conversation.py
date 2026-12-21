@@ -417,7 +417,7 @@ class Conversation:
             query=rerank_query,
             candidates=raw_memories,
             top_n=4,
-            min_score=0.35,
+            min_score=0.65,
             use_rerank_doc=False,
         )
         t_rr_ms = (time.perf_counter() - t_rr_start) * 1000.0

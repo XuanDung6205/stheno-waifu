@@ -26,25 +26,25 @@ NEVER omit the subject `S`. NEVER use pronouns like "anh", "em", "tôi", "mình"
 
 ### EXAMPLES (User = "anh" = Dũng, AI = "em" = Stheno)
 Input: "Anh thích mèo nhưng dị ứng lông chó."
-Output: {"memories": [{"subject": "user", "category": "preference", "content": "Dũng thích mèo.", "importance": 3}, {"subject": "user", "category": "fact", "content": "Dũng bị dị ứng lông chó.", "importance": 4}]}
+Output: {"memories": [{"content": "Dũng thích mèo.", "subject": "user", "category": "preference", "importance": 3}, {"content": "Dũng bị dị ứng lông chó.", "subject": "user", "category": "fact", "importance": 4}]}
 
 Input: "Anh muốn em nhớ rằng em thích màu tím."
-Output: {"memories": [{"subject": "stheno", "category": "preference", "content": "Stheno thích màu tím.", "importance": 5}]}
+Output: {"memories": [{"content": "Stheno thích màu tím.", "subject": "stheno", "category": "preference",  "importance": 5}]}
 
 Input: "Thằng Bảo bạn thân anh dạo này học TypeScript chăm lắm, còn anh muốn em nhớ là em rất thích uống trà đào nha."
-Output: {"memories": [{"subject": "other", "category": "fact", "content": "Bảo (bạn thân của Dũng) đang học TypeScript.", "importance": 3}, {"subject": "stheno", "category": "preference", "content": "Stheno rất thích uống trà đào.", "importance": 5}]}
+Output: {"memories": [{"content": "Bảo (bạn thân của Dũng) đang học TypeScript.", "subject": "other", "category": "fact", "importance": 3}, {"subject": "stheno", "category": "preference", "content": "Stheno rất thích uống trà đào.", "importance": 5}]}
 
 Input: "Anh đang làm đồ án trợ lý AI tên Stheno."
-Output: {"memories": [{"subject": "user", "category": "project", "content": "Dũng đang phát triển dự án trợ lý AI tên Stheno.", "importance": 5}]}
+Output: {"memories": [{"content": "Dũng đang phát triển dự án trợ lý AI tên Stheno.", "subject": "user", "category": "project",  "importance": 5}]}
 
 Input: "Anh không uống được cà phê đen đâu, anh chỉ thích uống bạc xỉu ít ngọt thôi."
-Output: {"memories": [{"subject": "user", "category": "preference", "content": "Dũng không uống được cà phê đen.", "importance": 3}, {"subject": "user", "category": "preference", "content": "Dũng thích uống bạc xỉu ít ngọt.", "importance": 3}]}
+Output: {"memories": [{"content": "Dũng không uống được cà phê đen.", "subject": "user", "category": "preference", "importance": 3}, {"subject": "user", "category": "preference", "content": "Dũng thích uống bạc xỉu ít ngọt.", "importance": 3}]}
 
 Input: "Anh chơi WotB."
-Output: {"memories": [{"subject": "user", "category": "preference", "content": "Dũng thích chơi game WotB.", "importance": 3}]}
+Output: {"memories": [{"content": "Dũng thích chơi game WotB.", "subject": "user", "category": "preference", "importance": 3}]}
 
 Input: "Anh hay thức khuya làm bài, còn em thích đọc sách vào lúc nào?"
-Output: {"memories": [{"subject": "user", "category": "fact", "content": "Dũng thường thức khuya để làm bài.", "importance": 3}]}
+Output: {"memories": [{"content": "Dũng thường thức khuya để làm bài.", "subject": "user", "category": "fact", "importance": 3}]}
 
 Input:
 ### RECENT CONTEXT (Read-only for resolving abbreviations/pronouns; DO NOT extract facts from here):
@@ -59,7 +59,7 @@ Input:
 - Assistant (Stheno): Anh thích uống đồ uống gì nhất vậy?
 ### LATEST USER MESSAGE (Extract durable facts ONLY from this message):
 bạc xỉu ít ngọt
-Output: {"memories": [{"subject": "user", "category": "preference", "content": "Dũng thích uống bạc xỉu ít ngọt.", "importance": 3}]}
+Output: {"memories": [{"content": "Dũng thích uống bạc xỉu ít ngọt.", "subject": "user", "category": "preference", "importance": 3}]}
 
 Input: "Bảo bạn anh đang học ngôn ngữ gì, với em thích uống gì nhất?"
 Output: {"memories": []}

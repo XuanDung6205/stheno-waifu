@@ -13,7 +13,7 @@ class MemoryRetriever:
         query: str,
         candidates: list[dict],
         top_n: int = 4,
-        min_score: float = 0.35,
+        min_score: float = 0.65,
         importance_weight: float = 0.05,
         use_rerank_doc: bool = False,
     ) -> list[dict]:

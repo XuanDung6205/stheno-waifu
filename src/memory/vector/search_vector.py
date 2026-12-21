@@ -75,7 +75,6 @@ RE_USER = _compile_word_pattern(("anh", "dũng", "tôi", "mình", "tao"))
 RE_STHENO = _compile_word_pattern(("em", "stheno", "cậu", "mày"))
 
 # Gọt "em" khi chỉ là khung giao tiếp/hỏi trí nhớ, GIỮ NGUYÊN "em thích gì", "em là ai"...
-# search_vector.py
 RE_STHENO_FRAMING_DROP_ALL = re.compile(
     r"(?<!\w)(?:cho\s+em\s+hỏi|đố\s+em(?:\s+biết)?|em\s+đoán\s+xem)(?!\w)",
     re.IGNORECASE,
@@ -83,6 +82,7 @@ RE_STHENO_FRAMING_DROP_ALL = re.compile(
 
 RE_STHENO_FRAMING_PRONOUN = re.compile(
     r"(?<!\w)em(?=\s+(?:có\s+)?(?:nhớ|biết|nghĩ|thấy|đoán|xem|giúp|"
+    r"đề\s+xuất|gợi\s+ý|tư\s+vấn|góp\s+ý|chọn\s+giúp|"
     r"vừa\s+(?:nói|kể|nhắc|gợi\s+ý|đề\s+xuất|bảo)|ơi)(?!\w))",
     re.IGNORECASE,
 )
@@ -144,8 +144,10 @@ def detect_target_subjects(raw_message: str) -> tuple[str, ...]:
     0. Tách phần prefix '<entity> | ' và loại bỏ 'em' giao tiếp.
     1. Che các cụm ghép A+B ('anh ấy', 'chú kia', 'cái đó'...) trước để tránh bắt nhầm 'anh'/'em'.
     2. Bắt các đại từ đứng độc lập và tên riêng còn lại.
+    3. Nếu có prefix coref mà chỉ bắt được 'other' (vd: 'bàn phím | nó có tốt không'),
+       mở rộng sang ('user', 'other') để không bỏ sót đồ/thông tin của Dũng.
     """
-    _, body = _split_coref_prefix(raw_message)
+    prefix, body = _split_coref_prefix(raw_message)
     text = strip_assistant_framing(body)
     if not text:
         return ("user", "other", "stheno", "unknown")
@@ -184,6 +186,9 @@ def detect_target_subjects(raw_message: str) -> tuple[str, ...]:
         # Nếu user nhắc tới bản thân ("bố anh", "bạn anh"), cho phép tìm thêm trong 'other'
         if has_user and "other" not in subjects:
             subjects.append("other")
+        # Nếu coref đã gán entity ('bàn phím | nó...') mà chỉ có 'other', tìm thêm 'user'
+        if prefix and subjects == ["other"]:
+            subjects = ["user", "other"]
         return tuple(subjects)
 
     # Nếu chỉ xuất hiện "cái đó/kia/ấy" (unknown) hoặc câu không nhắc ai -> tìm toàn bộ
@@ -319,7 +324,7 @@ def search_memories(
     db_path: Path = DEFAULT_DB_PATH,
     conversation_id: Optional[int] = None,
     prev_user_turns: int = 0,  # EntityTracker đã xử lý ngữ cảnh đa lượt
-    user_top_k: int = 12,
+    user_top_k: int = 10,
     stheno_top_k: int = 4,
     min_score: float = 0.50,
     model_name: str = MODEL_NAME,  # giữ lại tham số để tương thích caller cũ (memory_aliases không lọc model_name)
@@ -440,5 +445,3 @@ if __name__ == "__main__":
                 f"ID={item['id']}{alias_info}: {item['content']}"
             )
             print(f"       rerank_doc: {item['rerank_doc']}")
-
-            
