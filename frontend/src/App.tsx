@@ -6,34 +6,94 @@ import {
   type NaturalMotionController,
 } from "./engine/naturalMotion";
 import { attachDesktopCursor } from "./engine/desktopCursor";
-import "./App.css";
+import { attachHeadpatDetector } from "./engine/headpatDetector";
+import {
+  createDragInertia,
+  type DragInertiaHandle,
+} from "./engine/dragInertia";
 import { useSpeechQueue } from "./hooks/useSpeechQueue";
 import { SpeechBubble } from "./components/SpeechBubble";
 import { listen } from "@tauri-apps/api/event";
 import type { SthenoSettings } from "./types/settings";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import "./App.css";
+import { createVfxOverlay } from "./engine/vfxOverlay";
+import {
+  createPokeDetector,
+  type PokeDetectorHandle,
+} from "./engine/pokeDetector";
 
 extensions.add(Live2DPlugin);
 Live2DModel.registerTicker(Ticker);
 
 const MODEL_URL = "/avatars/stheno_original/stheno.model3.json";
 
+const HEADPAT_LINES = [
+  "Hửm? Tự nhiên xoa đầu nữa à...",
+  "Ưm... dễ chịu thật đấy~",
+  "Này, rối hết tóc rồi kìa!",
+  "Hôm nay ngoan đột xuất vậy ta?",
+];
+
+const DIZZY_LINES = [
+  "Ư... quay mòng mòng hết cả rồi...",
+  "Khoan đã! Thế giới đang xoay đó!!",
+  "Này, ai mượn lắc như máy giặt vậy trời...",
+  "Cho... cho mình đứng yên tí đi mà...",
+];
+
+const TEST_TALK_LINE =
+  "Ê Dũng, mình vừa thử chia câu dài thành từng bong bóng ngắn nè! Mỗi câu sẽ thay chữ mượt mà ngay trong một khung duy nhất, không bị chồng chéo che mặt đâu. Đợi mình nói xong hết câu này khoảng ba giây là bong bóng tự mờ biến mất nhé.";
+
+const POKE_LINES = [
+  "Á! Đừng có chọt bất ngờ thế chứ!",
+  "Này, giật cả mình!",
+  "Hửm? Có chuyện gì à?",
+];
+const POUT_LINES = [
+  "Hứ! Chọt nữa là dỗi thật đấy!",
+  "Đã bảo đừng có chọt liên tục rồi mà!",
+  "Ứ thèm nhìn luôn, tự đi mà chơi đi!",
+  "Phồng má rồi đấy, lo mà dỗ đi!",
+];
+
 export default function App() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<NaturalMotionController | null>(null);
+  const dragHandleRef = useRef<DragInertiaHandle | null>(null);
+  const dizzyElRef = useRef<HTMLDivElement | null>(null);
+  const dizzySpeechTimerRef = useRef<number | null>(null);
+  const vfxElRef = useRef<HTMLDivElement | null>(null);
+  const pokeHandleRef = useRef<PokeDetectorHandle | null>(null);
+  const angryActiveRef = useRef(false);
+  const lastPokeReplyAtRef = useRef(0);
+  const lastPoutReplyAtRef = useRef(0);
 
   const [idleOn, setIdleOn] = useState(true);
+
+  const speech = useSpeechQueue({
+    maxChars: 90,
+    hideDelayMs: 3000,
+    onSpeakingChange: (talking) => {
+      controllerRef.current?.setTestSpeaking(talking);
+    },
+  });
+  const speechRef = useRef(speech);
+  speechRef.current = speech;
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    const vfx = vfxElRef.current
+      ? createVfxOverlay(vfxElRef.current, { heartDelayMs: 2000 })
+      : null;
     let cancelled = false;
     let initialized = false;
     let app: Application | null = null;
     let model: Live2DModel | null = null;
     let controller: NaturalMotionController | null = null;
     let disposeCursor: (() => void) | null = null;
+    let disposeHeadpat: (() => void) | null = null;
     let unlistenTray: (() => void) | null = null;
     let unlistenSettings: (() => void) | null = null;
 
@@ -92,10 +152,27 @@ export default function App() {
         instance.screen.height * 0.55
       );
 
-
       instance.stage.addChild(loadedModel);
 
-      const motionController = attachNaturalMotion(loadedModel, instance.ticker);
+      const motionController = attachNaturalMotion(loadedModel, instance.ticker, {
+        onDizzyProgress: (level) => {
+          const el = dizzyElRef.current;
+          if (!el) return;
+          el.style.opacity = level.toFixed(3);
+          el.style.visibility = level > 0.005 ? "visible" : "hidden";
+        },
+        onHeadpatChange: (active) => {
+          vfx?.setHeadpatActive(active);
+        },
+        onAngryChange: (active, side) => {
+          angryActiveRef.current = active;
+          vfx?.setAngryActive(active, side);
+        },
+        onAngryPulse: () => {
+          vfx?.pulseAnger();
+        },
+      });
+
       controller = motionController;
       controllerRef.current = motionController;
 
@@ -115,6 +192,72 @@ export default function App() {
           cursorErr
         );
       }
+
+      try {
+        const dispose = await attachHeadpatDetector({
+          canvas: instance.canvas,
+          controller: motionController,
+          onPatStart: () => {
+            if (speechRef.current.isSpeaking) return;
+            const line =
+              HEADPAT_LINES[Math.floor(Math.random() * HEADPAT_LINES.length)];
+            speechRef.current.say(line);
+          },
+        });
+        if (cancelled) {
+          dispose();
+          return;
+        }
+        disposeHeadpat = dispose;
+      } catch (patErr) {
+        console.warn("[Stheno] Không gắn được headpatDetector:", patErr);
+      }
+
+      try {
+        const drag = createDragInertia({
+          controller: motionController,
+          onDizzyStart: () => {
+            if (dizzySpeechTimerRef.current !== null) {
+              window.clearTimeout(dizzySpeechTimerRef.current);
+            }
+            dizzySpeechTimerRef.current = window.setTimeout(() => {
+              dizzySpeechTimerRef.current = null;
+              if (speechRef.current.isSpeaking) return;
+              const line =
+                DIZZY_LINES[Math.floor(Math.random() * DIZZY_LINES.length)];
+              speechRef.current.say(line);
+            }, 180);
+          },
+        });
+        if (cancelled) {
+          drag.dispose();
+          return;
+        }
+        dragHandleRef.current = drag;
+
+        const poke = createPokeDetector({
+          controller: motionController,
+          isPouting: () => angryActiveRef.current,
+          onPoke: ({ escalated }) => {
+            const now = performance.now();
+            if (speechRef.current.isSpeaking) return;
+            if (escalated) {
+              if (now - lastPoutReplyAtRef.current < 3200) return;
+              lastPoutReplyAtRef.current = now;
+              const line = POUT_LINES[Math.floor(Math.random() * POUT_LINES.length)];
+              speechRef.current.say(line);
+            } else {
+              if (now - lastPokeReplyAtRef.current < 2600) return;
+              lastPokeReplyAtRef.current = now;
+              const line = POKE_LINES[Math.floor(Math.random() * POKE_LINES.length)];
+              speechRef.current.say(line);
+            }
+          },
+        });
+        pokeHandleRef.current = poke;
+      } catch (dragErr) {
+        console.warn("[Stheno] Không gắn được dragInertia:", dragErr);
+      }
     })().catch((err) => console.error("Load Live2D lỗi:", err));
 
     void listen<string>("tray-action", (event) => {
@@ -127,7 +270,11 @@ export default function App() {
       } else if (event.payload === "test_blink") {
         controllerRef.current?.triggerBlink(true);
       } else if (event.payload === "test_talk") {
-        handleTestTalk();
+        if (speechRef.current.isSpeaking) {
+          speechRef.current.interrupt();
+        } else {
+          speechRef.current.say(TEST_TALK_LINE);
+        }
       }
     }).then((fn) => {
       if (cancelled) fn();
@@ -144,10 +291,22 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      if (dizzySpeechTimerRef.current !== null) {
+        window.clearTimeout(dizzySpeechTimerRef.current);
+        dizzySpeechTimerRef.current = null;
+      }
+
+      vfx?.destroy();
       unlistenTray?.();
       unlistenSettings?.();
+      dragHandleRef.current?.dispose();
+      dragHandleRef.current = null;
+      disposeHeadpat?.();
+      disposeHeadpat = null;
       disposeCursor?.();
       disposeCursor = null;
+      pokeHandleRef.current?.dispose();
+      pokeHandleRef.current = null;
       controller?.destroy();
       controllerRef.current = null;
       if (model) {
@@ -162,32 +321,19 @@ export default function App() {
   }, []);
 
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Chỉ kéo khi nhấn giữ chuột trái (button === 0)
     if (e.button !== 0) return;
-    // Bỏ qua nếu đang bấm vào nút bấm
     if ((e.target as HTMLElement).closest("button, [data-no-drag]")) return;
-
-    void getCurrentWindow().startDragging().catch(() => {
-      // Bỏ qua nếu đang mở thử ngoài môi trường Tauri (Chrome)
-    });
+    e.preventDefault();
+    pokeHandleRef.current?.handlePointerDown(e);
+    dragHandleRef.current?.beginDrag(e);
   };
-
-  const speech = useSpeechQueue({
-    maxChars: 90,
-    hideDelayMs: 3000,
-    onSpeakingChange: (talking) => {
-      controllerRef.current?.setTestSpeaking(talking);
-    },
-  });
 
   const handleTestTalk = () => {
     if (speech.isSpeaking) {
       speech.interrupt();
       return;
     }
-    speech.say(
-      "Ê Dũng, mình vừa thử chia câu dài thành từng bong bóng ngắn nè! Mỗi câu sẽ thay chữ mượt mà ngay trong một khung duy nhất, không bị chồng chéo che mặt đâu. Đợi mình nói xong hết câu này khoảng ba giây là bong bóng tự mờ biến mất nhé."
-    );
+    speech.say(TEST_TALK_LINE);
   };
 
   const toggleIdle = () => {
@@ -195,7 +341,6 @@ export default function App() {
     setIdleOn(next);
     controllerRef.current?.setIdleEnabled(next);
   };
-
 
   const pillBtnStyle: React.CSSProperties = {
     border: "1px solid rgba(255, 255, 255, 0.25)",
@@ -206,6 +351,7 @@ export default function App() {
     borderRadius: 999,
     cursor: "pointer",
     backdropFilter: "blur(6px)",
+    whiteSpace: "nowrap",
   };
 
   return (
@@ -213,13 +359,39 @@ export default function App() {
       <div
         ref={containerRef}
         onPointerDown={handleDragStart}
-        style={{ width: "100%", height: "100%" }}
+        style={{
+          width: "100%",
+          height: "100%",
+          touchAction: "none",
+          userSelect: "none",
+          cursor: "grab",
+        }}
       />
+
       <SpeechBubble
         text={speech.text}
         visible={speech.visible}
         chunkKey={speech.chunkKey}
       />
+
+      <div
+        ref={dizzyElRef}
+        className="stheno-dizzy"
+        style={{ opacity: 0, visibility: "hidden" }}
+        aria-hidden="true"
+      >
+        {[0, 1, 2].map((i) => (
+          <svg key={i} className="stheno-dizzy-star" viewBox="0 0 24 24">
+            <path
+              d="M12 1.5l2.8 7.7L22.5 12l-7.7 2.8L12 22.5l-2.8-7.7L1.5 12l7.7-2.8z"
+              fill="#ffe066"
+              stroke="#ff9f1c"
+              strokeWidth="1.2"
+            />
+          </svg>
+        ))}
+      </div>
+      <div ref={vfxElRef} className="stheno-vfx-layer" aria-hidden="true" />
 
       <div
         data-hit-target
