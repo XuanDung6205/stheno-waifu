@@ -14,3 +14,65 @@ body,
     overflow: hidden;
     background: transparent;
 }
+
+.stheno-bubble {
+    position: absolute;
+    top: 34px;
+    /* nằm ngay dưới thanh kéo 28px */
+    left: 50%;
+    width: max-content;
+    max-width: calc(100% - 36px);
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: rgba(18, 22, 32, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f4f6fb;
+    font-size: 13.5px;
+    line-height: 1.45;
+    text-align: center;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+    /* luôn click xuyên qua xuống app bên dưới */
+    user-select: none;
+    z-index: 15;
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.97);
+    transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.stheno-bubble.is-visible {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+}
+
+.stheno-bubble::after {
+    content: "";
+    position: absolute;
+    bottom: -6px;
+    left: 50%;
+    width: 10px;
+    height: 10px;
+    background: rgba(18, 22, 32, 0.86);
+    border-right: 1px solid rgba(255, 255, 255, 0.16);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+    transform: translateX(-50%) rotate(45deg);
+}
+
+.stheno-bubble-text {
+    margin: 0;
+    overflow-wrap: break-word;
+    animation: stheno-chunk-in 0.2s ease;
+}
+
+@keyframes stheno-chunk-in {
+    from {
+        opacity: 0;
+        transform: translateY(3px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}

@@ -1,9 +1,13 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
 import App from "./App";
+import SettingsApp from "./SettingsApp";
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
+const isSettingsWindow =
+  new URLSearchParams(window.location.search).get("window") === "settings";
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    {isSettingsWindow ? <SettingsApp /> : <App />}
+  </StrictMode>
 );

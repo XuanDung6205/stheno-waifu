@@ -12,13 +12,28 @@
   "app": {
     "windows": [
       {
-        "title": "frontend",
+        "label": "main",
+        "title": "Stheno",
         "width": 500,
         "height": 700,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
         "shadow": false
+      },
+      {
+        "label": "settings",
+        "title": "Stheno Settings",
+        "url": "index.html?window=settings",
+        "width": 880,
+        "height": 620,
+        "minWidth": 740,
+        "minHeight": 500,
+        "center": true,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "visible": false
       }
     ],
     "security": {

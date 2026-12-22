@@ -20,3 +20,7 @@ Khi thêm memory mới mà chưa có dòng nào trong memory_aliases, nhớ ch�
 
 .venv313\Scripts\Activate.ps1
 python -m src.interface.cli --text-only
+
+# chạy giao diện
+cd frontend
+npm run tauri dev  
