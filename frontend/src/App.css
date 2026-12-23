@@ -548,3 +548,278 @@ body,
         transform: translate3d(calc(-50% + var(--sh-drift, 10px)), calc(-50% - 54px), 0) scale(0.75) rotate(var(--sh-rot, 10deg));
     }
 }
+
+/* Trạng thái chờ nạp xong model (không bị nháy hình đột ngột) */
+.stheno-enter-hidden {
+    opacity: 0;
+    transform: translateY(105%);
+}
+
+/* Kiểu 1: Bật nhảy từ dưới taskbar lên kèm nảy lò xo */
+.stheno-enter-hop {
+    transform-origin: 50% 100%;
+    animation: stheno-enter-hop 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    will-change: transform, opacity;
+}
+
+@keyframes stheno-enter-hop {
+    0% {
+        opacity: 0;
+        transform: translateY(105%) scale(0.92, 1.08);
+    }
+
+    18% {
+        opacity: 1;
+    }
+
+    56% {
+        opacity: 1;
+        transform: translateY(-6.5%) scale(0.97, 1.04);
+    }
+
+    74% {
+        transform: translateY(2%) scale(1.04, 0.95);
+    }
+
+    88% {
+        transform: translateY(-1.2%) scale(0.99, 1.01);
+    }
+
+    100% {
+        opacity: 1;
+        transform: translateY(0) scale(1, 1);
+    }
+}
+
+/* Kiểu 2: Vén màn từ giữa sang hai bên (không tạo hộp che cứng desktop) */
+.stheno-enter-curtain {
+    animation: stheno-enter-curtain 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    will-change: clip-path, opacity;
+}
+
+@keyframes stheno-enter-curtain {
+    0% {
+        opacity: 0.15;
+        clip-path: inset(0 50% 0 50%);
+    }
+
+    20% {
+        opacity: 1;
+    }
+
+    100% {
+        opacity: 1;
+        clip-path: inset(0 0% 0 0%);
+    }
+}
+
+/* Hai dải màn mờ kéo dạt ra (tự xóa sau khi mở xong) */
+.stheno-curtain {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 52%;
+    pointer-events: none;
+    z-index: 25;
+}
+
+.stheno-curtain-left {
+    left: 0;
+    background: linear-gradient(to left,
+            rgba(135, 215, 255, 0.55) 0%,
+            rgba(26, 38, 62, 0.38) 18%,
+            rgba(26, 38, 62, 0) 100%);
+    animation: stheno-curtain-left 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stheno-curtain-right {
+    right: 0;
+    background: linear-gradient(to right,
+            rgba(135, 215, 255, 0.55) 0%,
+            rgba(26, 38, 62, 0.38) 18%,
+            rgba(26, 38, 62, 0) 100%);
+    animation: stheno-curtain-right 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes stheno-curtain-left {
+    0% {
+        transform: translateX(0);
+        opacity: 0.9;
+    }
+
+    75% {
+        opacity: 0.65;
+    }
+
+    100% {
+        transform: translateX(-105%);
+        opacity: 0;
+    }
+}
+
+@keyframes stheno-curtain-right {
+    0% {
+        transform: translateX(0);
+        opacity: 0.9;
+    }
+
+    75% {
+        opacity: 0.65;
+    }
+
+    100% {
+        transform: translateX(105%);
+        opacity: 0;
+    }
+}
+
+/* Kiểu 3: Nghiêng người / phanh nảy lò xo khi phóng nguyên cửa sổ từ mép màn hình */
+.stheno-enter-dash-left,
+.stheno-enter-dash-right {
+    transform-origin: 50% 100%;
+    animation-duration: var(--stheno-dash-ms, 620ms);
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+    will-change: transform, opacity;
+}
+
+.stheno-enter-dash-left {
+    animation-name: stheno-enter-dash-left;
+}
+
+.stheno-enter-dash-right {
+    animation-name: stheno-enter-dash-right;
+}
+
+@keyframes stheno-enter-dash-left {
+    0% {
+        opacity: 1;
+        transform: rotate(9deg) skewX(-6deg) scale(1.06, 0.94);
+    }
+
+    52% {
+        opacity: 1;
+        transform: rotate(5deg) skewX(-3deg) scale(1.03, 0.97);
+    }
+
+    72% {
+        transform: rotate(-6.5deg) skewX(5deg) scale(0.93, 1.06);
+    }
+
+    88% {
+        transform: rotate(2deg) skewX(-1.5deg) scale(1.02, 0.985);
+    }
+
+    100% {
+        opacity: 1;
+        transform: rotate(0deg) skewX(0deg) scale(1, 1);
+    }
+}
+
+@keyframes stheno-enter-dash-right {
+    0% {
+        opacity: 1;
+        transform: rotate(-9deg) skewX(6deg) scale(1.06, 0.94);
+    }
+
+    52% {
+        opacity: 1;
+        transform: rotate(-5deg) skewX(3deg) scale(1.03, 0.97);
+    }
+
+    72% {
+        transform: rotate(6.5deg) skewX(-5deg) scale(0.93, 1.06);
+    }
+
+    88% {
+        transform: rotate(-2deg) skewX(1.5deg) scale(1.02, 0.985);
+    }
+
+    100% {
+        opacity: 1;
+        transform: rotate(0deg) skewX(0deg) scale(1, 1);
+    }
+}
+
+/* Fallback trượt CSS thuần trong khung 300x680 (dùng khi useScreenEdge = false) */
+.stheno-enter-slide-left {
+    transform-origin: 50% 100%;
+    animation: stheno-enter-slide-left 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    will-change: transform, opacity;
+}
+
+.stheno-enter-slide-right {
+    transform-origin: 50% 100%;
+    animation: stheno-enter-slide-right 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    will-change: transform, opacity;
+}
+
+@keyframes stheno-enter-slide-left {
+    0% {
+        opacity: 0;
+        transform: translateX(-115%) rotate(9deg) skewX(-6deg) scale(1.05, 0.95);
+    }
+
+    20% {
+        opacity: 1;
+    }
+
+    62% {
+        transform: translateX(7%) rotate(-5.5deg) skewX(4deg) scale(0.94, 1.05);
+    }
+
+    82% {
+        transform: translateX(-2%) rotate(1.8deg) skewX(-1deg) scale(1.01, 0.99);
+    }
+
+    100% {
+        opacity: 1;
+        transform: translateX(0) rotate(0deg) skewX(0deg) scale(1, 1);
+    }
+}
+
+@keyframes stheno-enter-slide-right {
+    0% {
+        opacity: 0;
+        transform: translateX(115%) rotate(-9deg) skewX(6deg) scale(1.05, 0.95);
+    }
+
+    20% {
+        opacity: 1;
+    }
+
+    62% {
+        transform: translateX(-7%) rotate(5.5deg) skewX(-4deg) scale(0.94, 1.05);
+    }
+
+    82% {
+        transform: translateX(2%) rotate(-1.8deg) skewX(1deg) scale(1.01, 0.99);
+    }
+
+    100% {
+        opacity: 1;
+        transform: translateX(0) rotate(0deg) skewX(0deg) scale(1, 1);
+    }
+}
+
+.stheno-audio-viz {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 6px;
+    height: 40px;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0.85;
+}
+
+.stheno-audio-halo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
+    transform-origin: 50% 18%;
+    transform: translateY(var(--stheno-vfx-shift-y, 0px)) scale(var(--stheno-vfx-scale, 1));
+}

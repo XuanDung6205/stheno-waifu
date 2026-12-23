@@ -22,11 +22,26 @@ import {
   type PokeDetectorHandle,
 } from "./engine/pokeDetector";
 import { createRunawayController } from "./engine/runawayController";
+import { startWindowWatcher } from "./engine/windowWatcher";
+import {
+  playEntranceAnimation,
+  startPresenceHeartbeat,
+  type EntranceMode,
+} from "./engine/entrance";
+import {
+  createAudioVisualizer,
+  type AudioVisualizerController,
+  type VisualizerMode,
+} from "./engine/audioVisualizer";
 
 extensions.add(Live2DPlugin);
 Live2DModel.registerTicker(Ticker);
 
 const MODEL_URL = "/avatars/stheno_original/stheno.model3.json";
+
+// Đổi thủ công giữa "bars" (thanh sóng dưới chân) và "halo" (vòng tròn sau đầu)
+// Sau này sẽ nối trực tiếp vào cài đặt trong Settings UI
+const DEFAULT_VISUALIZER_MODE: VisualizerMode = "halo";
 
 const HEADPAT_LINES = [
   "Hửm? Tự nhiên xoa đầu nữa à...",
@@ -58,7 +73,7 @@ const POUT_LINES = [
 ];
 
 export default function App() {
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<NaturalMotionController | null>(null);
   const runawayRef = useRef<ReturnType<typeof createRunawayController> | null>(null);
   const dragHandleRef = useRef<DragInertiaHandle | null>(null);
@@ -66,11 +81,26 @@ export default function App() {
   const dizzySpeechTimerRef = useRef<number | null>(null);
   const vfxElRef = useRef<HTMLDivElement | null>(null);
   const pokeHandleRef = useRef<PokeDetectorHandle | null>(null);
+  const vizCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const vizRef = useRef<AudioVisualizerController | null>(null);
   const angryActiveRef = useRef(false);
   const lastPokeReplyAtRef = useRef(0);
   const lastPoutReplyAtRef = useRef(0);
+  const modes: EntranceMode[] = [
+    "hop",
+    "curtain",
+    "slide-left",
+    "slide-right",
+    "slide-auto",
+  ];
+  const randomMode = modes[Math.floor(Math.random() * modes.length)];
 
   const [idleOn, setIdleOn] = useState(true);
+  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(
+    DEFAULT_VISUALIZER_MODE
+  );
+  const visualizerModeRef = useRef<VisualizerMode>(visualizerMode);
+  visualizerModeRef.current = visualizerMode;
 
   const speech = useSpeechQueue({
     maxChars: 90,
@@ -83,12 +113,58 @@ export default function App() {
   speechRef.current = speech;
 
   useEffect(() => {
-    const container = containerRef.current;
+    vizRef.current?.setMode(visualizerMode);
+  }, [visualizerMode]);
+
+  useEffect(() => {
+    const container = canvasHostRef.current;
     if (!container) return;
 
     const vfx = vfxElRef.current
       ? createVfxOverlay(vfxElRef.current, { heartDelayMs: 2000 })
       : null;
+
+    const viz = vizCanvasRef.current
+      ? createAudioVisualizer({
+        canvas: vizCanvasRef.current,
+        mode: visualizerModeRef.current,
+        barCount: 24,
+      })
+      : null;
+    vizRef.current = viz;
+
+    let vizDemoTimer: number | null = null;
+    const stopVizDemo = () => {
+      if (vizDemoTimer !== null) {
+        window.clearInterval(vizDemoTimer);
+        vizDemoTimer = null;
+      }
+    };
+
+    if (viz) {
+      (window as unknown as Record<string, unknown>).__sthenoViz = {
+        setMode: (mode: VisualizerMode) => setVisualizerMode(mode),
+        setBands: (bands: ArrayLike<number>) => viz.setBands(bands),
+        attachAudio: (audio: HTMLAudioElement) => viz.attachAudioElement(audio),
+        demo: () => {
+          stopVizDemo();
+          let t = 0;
+          vizDemoTimer = window.setInterval(() => {
+            t += 0.18;
+            const bands = Array.from({ length: 24 }, (_, i) => {
+              const wave =
+                0.45 +
+                0.35 * Math.sin(t + i * 0.55) +
+                0.2 * Math.sin(t * 2.1 - i * 0.35);
+              return Math.max(0, Math.min(1, wave * (1 - (i / 24) * 0.35)));
+            });
+            viz.setBands(bands);
+          }, 40);
+        },
+        stopDemo: stopVizDemo,
+      };
+    }
+
     let zoomScale = 1;
     let zoomOffsetY = 0;
     document.documentElement.style.setProperty("--stheno-zoom-scale", "1");
@@ -102,8 +178,13 @@ export default function App() {
     let runaway: ReturnType<typeof createRunawayController> | null = null;
     let disposeCursor: (() => void) | null = null;
     let disposeHeadpat: (() => void) | null = null;
+    let stopWindowWatcher: (() => void) | null = null;
+    let stopEntrance: () => void = () => { };
+    let stopHeartbeat: () => void = () => { };
     let unlistenTray: (() => void) | null = null;
     let unlistenSettings: (() => void) | null = null;
+    let unlistenAudio: (() => void) | null = null;
+
 
     (async () => {
       if (!("Live2DCubismCore" in window)) {
@@ -205,6 +286,47 @@ export default function App() {
       controller = motionController;
       controllerRef.current = motionController;
 
+      stopHeartbeat = startPresenceHeartbeat();
+      const launchEntrance = (
+        mode: EntranceMode = randomMode,
+        force = false,
+        fakeElapsedMs?: number | null
+      ) => {
+        const targetEl = canvasHostRef.current;
+        if (!targetEl) return () => { };
+        return playEntranceAnimation({
+          targetEl,
+          mode,
+          force,
+          fakeElapsedMs,
+          onLand: () => {
+            motionController.triggerBlink(true);
+            vfx?.spawnSparkle(1);
+            vfx?.spawnSparkle(-1);
+          },
+          onGreet: (text) => speechRef.current.say(text),
+        });
+      };
+      stopEntrance = launchEntrance(randomMode);
+      (window as unknown as Record<string, unknown>).__sthenoEntrance = {
+        replay: (mode: EntranceMode = "hop", fakeElapsedMs = 24 * 60 * 60_000) =>
+          launchEntrance(mode, true, fakeElapsedMs),
+      };
+
+      stopWindowWatcher = startWindowWatcher({
+        debug: true,
+        onChange: (_info, kind) => {
+          if (kind === "coding") {
+            motionController.wakeUp();
+            vfx?.spawnSparkle(1);
+          } else if (kind === "gaming") {
+            motionController.setIdleEnabled(false);
+          } else if (kind === "idle") {
+            motionController.triggerIdleAction("nap");
+          }
+        },
+      });
+
       runaway = createRunawayController({
         pokesWhilePoutingToFlee: 1,
         onFleeStart: (side) => {
@@ -222,7 +344,6 @@ export default function App() {
       });
       runawayRef.current = runaway;
       (window as unknown as Record<string, unknown>).__sthenoRunaway = runaway;
-
 
       try {
         const dispose = await attachDesktopCursor({
@@ -342,9 +463,20 @@ export default function App() {
     void listen<SthenoSettings>("settings-updated", (event) => {
       setIdleOn(event.payload.idleMotionEnabled);
       controllerRef.current?.setIdleEnabled(event.payload.idleMotionEnabled);
+      // Sau này khi thêm visualizerMode vào SthenoSettings thì mở dòng dưới:
+      // if (event.payload.visualizerMode) {
+      //   setVisualizerMode(event.payload.visualizerMode);
+      // }
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenSettings = fn;
+    });
+
+    void listen<number[]>("stheno://audio-bands", (event) => {
+      viz?.setBands(event.payload);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenAudio = fn;
     });
 
     return () => {
@@ -354,12 +486,22 @@ export default function App() {
         dizzySpeechTimerRef.current = null;
       }
 
+      stopVizDemo();
+      viz?.destroy();
+      vizRef.current = null;
+      delete (window as unknown as Record<string, unknown>).__sthenoViz;
+      unlistenAudio?.();
       vfx?.destroy();
+      stopEntrance();
+      stopHeartbeat();
+      delete (window as unknown as Record<string, unknown>).__sthenoEntrance;
       document.documentElement.style.removeProperty("--stheno-zoom-scale");
       document.documentElement.style.removeProperty("--stheno-zoom-head-delta");
       document.documentElement.style.removeProperty("--stheno-zoom-offset-y");
       unlistenTray?.();
       unlistenSettings?.();
+      stopWindowWatcher?.();
+      stopWindowWatcher = null;
       dragHandleRef.current?.dispose();
       dragHandleRef.current = null;
       runaway?.destroy();
@@ -420,12 +562,50 @@ export default function App() {
     whiteSpace: "nowrap",
   };
 
+  const vizStyle: React.CSSProperties =
+    visualizerMode === "halo"
+      ? {
+        position: "absolute",
+        inset: 0,
+        width: "100%",
+        height: "100%",
+        pointerEvents: "none",
+        zIndex: 0,
+        transformOrigin: "50% 18%",
+        transform:
+          "translateY(var(--stheno-vfx-shift-y, 0px)) scale(var(--stheno-vfx-scale, 1))",
+      }
+      : {
+        position: "absolute",
+        left: 12,
+        right: 12,
+        bottom: 44, // Đặt ngay trên cụm nút Idle / Chớp mắt / Thử nói
+        width: "calc(100% - 24px)",
+        height: 42,
+        pointerEvents: "none",
+        zIndex: 3,
+        opacity: 0.85,
+      };
+
   return (
     <div style={{ position: "fixed", inset: 0, overflow: "hidden" }}>
+      <canvas
+        ref={vizCanvasRef}
+        className={
+          visualizerMode === "halo" ? "stheno-audio-halo" : "stheno-audio-viz"
+        }
+        style={vizStyle}
+        aria-hidden="true"
+      />
+
       <div
-        ref={containerRef}
+        ref={canvasHostRef}
+        className="stheno-canvas-host stheno-enter-hidden"
         onPointerDown={handleDragStart}
         style={{
+          position: "absolute",
+          inset: 0,
+          zIndex: 1,
           width: "100%",
           height: "100%",
           touchAction: "none",
@@ -434,13 +614,27 @@ export default function App() {
         }}
       />
 
-      <SpeechBubble
-        text={speech.text}
-        visible={speech.visible}
-        chunkKey={speech.chunkKey}
-      />
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          zIndex: 15,
+        }}
+      >
+        <SpeechBubble
+          text={speech.text}
+          visible={speech.visible}
+          chunkKey={speech.chunkKey}
+        />
+      </div>
 
-      <div ref={vfxElRef} className="stheno-vfx-layer" aria-hidden="true">
+      <div
+        ref={vfxElRef}
+        className="stheno-vfx-layer"
+        style={{ zIndex: 10 }}
+        aria-hidden="true"
+      >
         <div
           ref={dizzyElRef}
           className="stheno-dizzy"

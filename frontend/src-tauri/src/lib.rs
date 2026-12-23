@@ -5,6 +5,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, WindowEvent,
 };
+mod active_window;
+mod audio_monitor;
 
 #[derive(Serialize, Clone)]
 struct CursorPayload {
@@ -142,6 +144,8 @@ pub fn run() {
         .setup(|app| {
             spawn_cursor_tracker(app.handle().clone());
             setup_tray(app)?;
+            active_window::spawn_monitor(app.handle().clone());
+            audio_monitor::spawn_monitor(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
