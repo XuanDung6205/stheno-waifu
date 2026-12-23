@@ -17,17 +17,17 @@ body,
 
 .stheno-bubble {
     position: absolute;
-    top: 34px;
+    top: calc(34px + var(--stheno-zoom-head-delta, 0px));
     /* nằm ngay dưới thanh kéo 28px */
     left: 50%;
     width: max-content;
     max-width: calc(100% - 36px);
-    padding: 10px 14px;
+    padding: 11px 15px;
     border-radius: 14px;
     background: rgba(18, 22, 32, 0.86);
     border: 1px solid rgba(255, 255, 255, 0.16);
     color: #f4f6fb;
-    font-size: 13.5px;
+    font-size: 14.5px;
     line-height: 1.45;
     text-align: center;
     backdrop-filter: blur(10px);
@@ -38,6 +38,7 @@ body,
     z-index: 15;
     opacity: 0;
     transform: translate(-50%, 6px) scale(0.97);
+    transform-origin: center top;
 
 }
 
@@ -83,7 +84,7 @@ body,
     left: 50%;
     width: 132px;
     height: 44px;
-    transform: translateX(-50%);
+    margin-left: -66px;
     pointer-events: none;
     z-index: 15;
     opacity: 0;
@@ -144,6 +145,8 @@ body,
     position: absolute;
     inset: 0;
     overflow: hidden;
+    transform: translateY(var(--stheno-zoom-offset-y, 0px)) scale(var(--stheno-zoom-scale, 1));
+    transform-origin: 50% 55%;
     pointer-events: none;
     user-select: none;
     z-index: 14;
@@ -260,5 +263,288 @@ body,
     100% {
         opacity: 0;
         transform: translate(-50%, -50%) scale(0.35) rotate(calc(var(--anger-tilt, 14deg) + 18deg));
+    }
+}
+
+/* ? tò mò */
+.stheno-vfx-q {
+    position: absolute;
+    left: calc(50% + var(--q-x, 44px));
+    top: 17.5%;
+    width: 26px;
+    height: 26px;
+    pointer-events: none;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 2px 6px rgba(56, 189, 248, 0.45));
+    animation: stheno-q-pop 1800ms ease-out forwards;
+}
+
+@keyframes stheno-q-pop {
+    0% {
+        opacity: 0;
+        transform: translate(-50%, -40%) scale(0.35) rotate(0deg);
+    }
+
+    16% {
+        opacity: 1;
+        transform: translate(-50%, -62%) scale(1.18) rotate(var(--q-tilt, 12deg));
+    }
+
+    30% {
+        opacity: 1;
+        transform: translate(-50%, -52%) scale(1) rotate(calc(var(--q-tilt, 12deg) * 0.6));
+    }
+
+    75% {
+        opacity: 1;
+        transform: translate(-50%, -58%) scale(1) rotate(var(--q-tilt, 12deg));
+    }
+
+    100% {
+        opacity: 0;
+        transform: translate(-50%, -86%) scale(0.85) rotate(calc(var(--q-tilt, 12deg) * 1.15));
+    }
+}
+
+/* Nốt nhạc ♪ / ♫ */
+.stheno-vfx-note {
+    position: absolute;
+    left: calc(50% + var(--note-x, 40px));
+    top: var(--note-y, 22%);
+    width: var(--note-size, 22px);
+    height: var(--note-size, 22px);
+    pointer-events: none;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 2px 5px rgba(20, 24, 38, 0.25));
+    animation: stheno-note-float 1750ms ease-out forwards;
+}
+
+@keyframes stheno-note-float {
+    0% {
+        opacity: 0;
+        transform: translate3d(-50%, -50%, 0) scale(0.45) rotate(var(--note-rot, -8deg));
+    }
+
+    18% {
+        opacity: 1;
+        transform: translate3d(calc(-50% + var(--note-sway, -10px)), calc(-50% - 16px), 0) scale(1.08) rotate(calc(var(--note-rot, -8deg) * -0.5));
+    }
+
+    60% {
+        opacity: 0.95;
+        transform: translate3d(calc(-50% + var(--note-drift, 18px) * 0.65), calc(-50% - 54px), 0) scale(1) rotate(var(--note-rot, 8deg));
+    }
+
+    100% {
+        opacity: 0;
+        transform: translate3d(calc(-50% + var(--note-drift, 22px)), calc(-50% - 86px), 0) scale(0.8) rotate(calc(var(--note-rot, 8deg) * -0.7));
+    }
+}
+
+/* ... thở dài */
+.stheno-vfx-sigh {
+    position: absolute;
+    left: calc(50% + 44px);
+    top: 23.5%;
+    display: flex;
+    gap: 5px;
+    pointer-events: none;
+    will-change: transform, opacity;
+    transform: translate(-50%, -50%);
+    animation: stheno-sigh-drift 2150ms ease-out forwards;
+}
+
+.stheno-vfx-sigh-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #7c93b5;
+    border: 2px solid #ffffff;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.25);
+    opacity: 0;
+    animation: stheno-sigh-dot-pop 1100ms ease-out forwards;
+}
+
+@keyframes stheno-sigh-dot-pop {
+    0% {
+        opacity: 0;
+        transform: scale(0.35);
+    }
+
+    20% {
+        opacity: 1;
+        transform: scale(1.18);
+    }
+
+    42% {
+        opacity: 1;
+        transform: scale(1);
+    }
+
+    100% {
+        opacity: 0.92;
+        transform: scale(1);
+    }
+}
+
+@keyframes stheno-sigh-drift {
+    0% {
+        opacity: 1;
+        transform: translate(-50%, -50%);
+    }
+
+    68% {
+        opacity: 0.95;
+        transform: translate(-42%, -34%);
+    }
+
+    100% {
+        opacity: 0;
+        transform: translate(-34%, -16%);
+    }
+}
+
+/* Z z z ngủ gật */
+.stheno-vfx-zzz {
+    position: absolute;
+    left: calc(50% + var(--z-x, 30px));
+    top: 19%;
+    width: var(--z-size, 20px);
+    height: var(--z-size, 20px);
+    pointer-events: none;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 2px 6px rgba(147, 184, 255, 0.4));
+    animation: stheno-zzz-float 2850ms ease-out forwards;
+}
+
+@keyframes stheno-zzz-float {
+    0% {
+        opacity: 0;
+        transform: translate3d(-50%, -50%, 0) scale(0.55) rotate(-6deg);
+    }
+
+    18% {
+        opacity: 0.96;
+        transform: translate3d(calc(-50% + 8px), calc(-50% - 14px), 0) scale(0.95) rotate(var(--z-rot, 8deg));
+    }
+
+    58% {
+        opacity: 0.85;
+        transform: translate3d(calc(-50% + var(--z-drift, 38px) * 0.6), calc(-50% - 54px), 0) scale(1.1) rotate(calc(var(--z-rot, 8deg) * -0.5));
+    }
+
+    100% {
+        opacity: 0;
+        transform: translate3d(calc(-50% + var(--z-drift, 40px)), calc(-50% - 92px), 0) scale(1.22) rotate(var(--z-rot, 10deg));
+    }
+}
+
+/* ✦ vươn vai */
+.stheno-vfx-sparkle {
+    position: absolute;
+    left: calc(50% + var(--sp-x, 44px));
+    top: var(--sp-y, 20%);
+    width: var(--sp-size, 20px);
+    height: var(--sp-size, 20px);
+    pointer-events: none;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 0 6px rgba(255, 214, 102, 0.7));
+    animation: stheno-sparkle-pop 950ms ease-out forwards;
+}
+
+@keyframes stheno-sparkle-pop {
+    0% {
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(0.2) rotate(0deg);
+    }
+
+    28% {
+        opacity: 1;
+        transform: translate(-50%, -58%) scale(1.18) rotate(var(--sp-rot, 18deg));
+    }
+
+    65% {
+        opacity: 0.95;
+        transform: translate(-50%, -70%) scale(0.92) rotate(calc(var(--sp-rot, 18deg) + 22deg));
+    }
+
+    100% {
+        opacity: 0;
+        transform: translate(-50%, -84%) scale(0.25) rotate(calc(var(--sp-rot, 18deg) + 45deg));
+    }
+}
+
+/* ! hắt xì */
+.stheno-vfx-exclaim {
+    position: absolute;
+    left: calc(50% + var(--ex-x, 40px));
+    top: 17.5%;
+    width: 26px;
+    height: 26px;
+    pointer-events: none;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 2px 6px rgba(255, 107, 53, 0.45));
+    animation: stheno-exclaim-pop 920ms ease-out forwards;
+}
+
+@keyframes stheno-exclaim-pop {
+    0% {
+        opacity: 0;
+        transform: translate(-50%, -30%) scale(0.3) rotate(0deg);
+    }
+
+    15% {
+        opacity: 1;
+        transform: translate(-50%, -66%) scale(1.32) rotate(var(--ex-tilt, 11deg));
+    }
+
+    28% {
+        opacity: 1;
+        transform: translate(-50%, -54%) scale(1.0) rotate(calc(var(--ex-tilt, 11deg) * 0.7));
+    }
+
+    72% {
+        opacity: 1;
+        transform: translate(-50%, -58%) scale(1.0) rotate(var(--ex-tilt, 11deg));
+    }
+
+    100% {
+        opacity: 0;
+        transform: translate(-50%, -78%) scale(0.72) rotate(var(--ex-tilt, 11deg));
+    }
+}
+
+/* Tim hồng bé khi ngại ngùng */
+.stheno-vfx-shy-heart {
+    position: absolute;
+    left: calc(50% + var(--sh-x, 36px));
+    top: 21%;
+    width: 13px;
+    height: 13px;
+    pointer-events: none;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 2px 5px rgba(255, 111, 163, 0.45));
+    animation: stheno-shy-heart-float 1850ms ease-out forwards;
+}
+
+@keyframes stheno-shy-heart-float {
+    0% {
+        opacity: 0;
+        transform: translate3d(-50%, -50%, 0) scale(0.4) rotate(0deg);
+    }
+
+    20% {
+        opacity: 0.96;
+        transform: translate3d(calc(-50% + var(--sh-drift, 10px) * 0.35), calc(-50% - 14px), 0) scale(1.1) rotate(var(--sh-rot, 10deg));
+    }
+
+    65% {
+        opacity: 0.85;
+        transform: translate3d(calc(-50% + var(--sh-drift, 10px) * 0.75), calc(-50% - 36px), 0) scale(0.95) rotate(calc(var(--sh-rot, 10deg) * -0.5));
+    }
+
+    100% {
+        opacity: 0;
+        transform: translate3d(calc(-50% + var(--sh-drift, 10px)), calc(-50% - 54px), 0) scale(0.75) rotate(var(--sh-rot, 10deg));
     }
 }

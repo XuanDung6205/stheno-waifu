@@ -1,5 +1,6 @@
 import type React from "react";
 import type { NaturalMotionController } from "./naturalMotion";
+import type { RunawayControllerHandle } from "./runawayController";
 
 export interface PokeInfo {
     count: number;
@@ -22,6 +23,7 @@ export interface PokeDetectorOptions {
     windowMs?: number;
     /** Chốt đang dỗi hay không để click tiếp khi còn dỗi sẽ gia hạn & nảy 💢 */
     isPouting?: () => boolean;
+    runaway?: RunawayControllerHandle;
     onPoke?: (info: PokeInfo) => void;
 }
 
@@ -33,6 +35,7 @@ export function createPokeDetector({
     angryThreshold = 3,
     windowMs = 2400,
     isPouting,
+    runaway,
     onPoke,
 }: PokeDetectorOptions): PokeDetectorHandle {
     let disposed = false;
@@ -84,6 +87,8 @@ export function createPokeDetector({
         }
 
         const now = performance.now();
+        if (runaway?.isFleeing()) return;
+
         pokeTimes.push(now);
         pokeTimes = pokeTimes.filter((t) => now - t <= windowMs);
 
@@ -94,9 +99,11 @@ export function createPokeDetector({
 
         const side: -1 | 1 = relX >= width / 2 ? 1 : -1;
         const zone: "head" | "body" = relY / height <= 0.3 ? "head" : "body";
-        const escalated = Boolean(isPouting?.()) || pokeTimes.length >= angryThreshold;
+        const wasAlreadyPouting = Boolean(isPouting?.());
+        const escalated = wasAlreadyPouting || pokeTimes.length >= angryThreshold;
 
         controller.triggerPoke(side, escalated);
+        if (wasAlreadyPouting) runaway?.notifyPokeWhilePouting(side);
         onPoke?.({
             count: pokeTimes.length,
             escalated,

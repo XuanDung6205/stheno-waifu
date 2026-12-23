@@ -22,6 +22,8 @@ interface HeadpatDetectorOptions {
     controller: NaturalMotionController;
     /** Vùng đầu theo tỷ lệ 0..1 của cửa sổ */
     headZone?: HeadZone;
+    /** Lấy lại vùng đầu nếu kích thước/vị trí model thay đổi theo zoom */
+    getHeadZone?: () => HeadZone;
     /** Ngưỡng alpha tối thiểu để tính là chạm vào lưới đầu/tóc */
     alphaThreshold?: number;
     /** Bật/tắt lọc alpha WebGL (mặc định true) */
@@ -87,6 +89,7 @@ export async function attachHeadpatDetector({
     canvas,
     controller,
     headZone = DEFAULT_HEAD_ZONE,
+    getHeadZone,
     alphaThreshold = 20,
     useAlphaCheck = true,
     replyCooldownMs = 7000,
@@ -219,12 +222,13 @@ export async function attachHeadpatDetector({
         const now = performance.now();
         const nx = x / width;
         const ny = y / height;
+        const currentHeadZone = getHeadZone?.() ?? headZone;
         const inHeadRect =
             inside &&
-            nx >= headZone.xMin &&
-            nx <= headZone.xMax &&
-            ny >= headZone.yMin &&
-            ny <= headZone.yMax;
+            nx >= currentHeadZone.xMin &&
+            nx <= currentHeadZone.xMax &&
+            ny >= currentHeadZone.yMin &&
+            ny <= currentHeadZone.yMax;
 
         const inBubble = inside && isInsideVisibleBubble(x, y);
         const hasValidGl = Boolean(gl && !gl.isContextLost());
@@ -277,8 +281,8 @@ export async function attachHeadpatDetector({
 
         clearLeaveTimer();
 
-        const centerX = (headZone.xMin + headZone.xMax) / 2;
-        const halfW = Math.max(0.01, (headZone.xMax - headZone.xMin) / 2);
+        const centerX = (currentHeadZone.xMin + currentHeadZone.xMax) / 2;
+        const halfW = Math.max(0.01, (currentHeadZone.xMax - currentHeadZone.xMin) / 2);
         const strokeX = clamp((nx - centerX) / halfW, -1, 1);
 
         if (lastX === null) {

@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "Stheno",
-        "width": 300,
-        "height": 680,
+        "width": 500,
+        "height": 710,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
