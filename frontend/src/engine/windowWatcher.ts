@@ -57,18 +57,28 @@ export function detectBrowserSite(title: string): BrowserSite {
     return "none";
 }
 
-export function classifyActivity(info: ActiveWindowInfo): ActivityKind {
+export function classifyActivity(
+    info: ActiveWindowInfo,
+    opts?: { idleThresholdSec?: number; browserSiteTracking?: boolean }
+): ActivityKind {
+    const idleThresholdSec = opts?.idleThresholdSec ?? 180;
+    const browserSiteTracking = opts?.browserSiteTracking ?? true;
+
     if (info.is_private) return "private";
 
     const exe = info.exe.toLowerCase();
     const isBrowser = BROWSER_EXES.has(exe);
 
     // Ưu tiên YouTube trước mốc idle để đang xem video không bị chuyển sang ngủ gật
-    if (isBrowser && cleanBrowserTitle(info.title).toLowerCase().includes("youtube")) {
+    if (
+        browserSiteTracking &&
+        isBrowser &&
+        cleanBrowserTitle(info.title).toLowerCase().includes("youtube")
+    ) {
         return "video";
     }
 
-    if (info.idle_sec >= 180) return "idle";
+    if (info.idle_sec >= idleThresholdSec) return "idle";
 
     if (
         exe === "code.exe" ||
@@ -86,7 +96,9 @@ export function classifyActivity(info: ActiveWindowInfo): ActivityKind {
         exe.includes("wotblitz") ||
         exe.includes("wuthering") ||
         exe.includes("client-win64-shipping") ||
-        exe.includes("gf2")
+        exe.includes("gf2") ||
+        ((exe === "javaw.exe" || exe === "java.exe") &&
+            info.title.toLowerCase().includes("minecraft"))
     ) {
         return "gaming";
     }
@@ -103,6 +115,12 @@ export interface WindowWatcherOptions {
     dwellMs?: number;
     /** Cooldown tối thiểu giữa 2 lần phát phản ứng cùng loại (ms) */
     cooldownMs?: number;
+    /** Ngưỡng AFK (giây) */
+    idleThresholdSec?: number;
+    /** Bật/tắt phân biệt từng trang web trên trình duyệt */
+    browserSiteTracking?: boolean;
+    /** Từ khóa chặn riêng tư bổ sung phía frontend (đã tách thành mảng) */
+    privateKeywords?: string[];
     /** Log mọi lần đổi cửa sổ ra Console để soi đúng tên .exe và site */
     debug?: boolean;
     onChange: (info: ActiveWindowInfo, kind: ActivityKind, site: BrowserSite) => void;
@@ -111,6 +129,11 @@ export interface WindowWatcherOptions {
 export function startWindowWatcher(options: WindowWatcherOptions): () => void {
     const dwellMs = options.dwellMs ?? 6000;
     const cooldownMs = options.cooldownMs ?? 45000;
+    const idleThresholdSec = options.idleThresholdSec ?? 180;
+    const browserSiteTracking = options.browserSiteTracking ?? true;
+    const extraPrivateKeywords = (options.privateKeywords ?? [])
+        .map((k) => k.trim().toLowerCase())
+        .filter(Boolean);
 
     let disposed = false;
     let unlisten: UnlistenFn | null = null;
@@ -132,10 +155,24 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
     };
 
     listen<ActiveWindowInfo>("stheno://active-window", (event) => {
-        const info = event.payload;
-        const kind = classifyActivity(info);
+        const raw = event.payload;
+        const rawExe = raw.exe.toLowerCase();
+        const rawTitle = raw.title.toLowerCase();
+        const matchedExtraPrivate =
+            !raw.is_private &&
+            extraPrivateKeywords.some(
+                (kw) => rawExe.includes(kw) || rawTitle.includes(kw)
+            );
+        const info: ActiveWindowInfo = matchedExtraPrivate
+            ? { ...raw, exe: "private", title: "", is_private: true }
+            : raw;
+
+        const kind = classifyActivity(info, {
+            idleThresholdSec,
+            browserSiteTracking,
+        });
         const site: BrowserSite =
-            kind === "browsing" || kind === "video"
+            browserSiteTracking && (kind === "browsing" || kind === "video")
                 ? detectBrowserSite(info.title)
                 : "none";
         const stateKey = site !== "none" ? `${kind}:${site}` : kind;
@@ -153,13 +190,13 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
             return;
         }
 
-        // Trùng trạng thái hiện tại (vd: "(2) Facebook" -> "Facebook"): huỷ timer chờ nếu có
+        // Trùng trạng thái hiện tại (vd: "(2) Facebook" -> "Facebook"): hủy timer chờ nếu có
         if (stateKey === lastStateKey) {
             clearPending();
             return;
         }
 
-        // Đang đếm dwell cho cùng stateKey (title đổi số thông báo): cập nhật info mới, không reset timer
+        // Đang đếm dwell cho cùng stateKey: cập nhật info mới, không reset timer
         if (stateKey === pendingStateKey && dwellTimer !== null) {
             pendingInfo = info;
             pendingKind = kind;
@@ -180,6 +217,8 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
             const finalInfo = pendingInfo;
             const finalKind = pendingKind;
             const finalSite = pendingSite;
+            const leavingGaming =
+                lastStateKey === "gaming" && finalKind !== "gaming";
             clearPending();
 
             if (finalKey === lastStateKey) return;
@@ -187,13 +226,13 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
 
             const now = Date.now();
             const prev = lastReactedAt.get(finalKey) ?? 0;
-            if (now - prev < cooldownMs) return;
+            if (!leavingGaming && now - prev < cooldownMs) return;
 
             lastReactedAt.set(finalKey, now);
             options.onChange(finalInfo, finalKind, finalSite);
         }, dwellMs);
+
     }).then((fn) => {
-        // Phòng trường hợp React StrictMode unmount trước khi Promise resolve
         if (disposed) {
             fn();
         } else {

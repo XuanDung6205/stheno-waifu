@@ -14,7 +14,12 @@ import {
 import { useSpeechQueue } from "./hooks/useSpeechQueue";
 import { SpeechBubble } from "./components/SpeechBubble";
 import { listen } from "@tauri-apps/api/event";
-import type { SthenoSettings } from "./types/settings";
+import {
+  DEFAULT_SETTINGS,
+  loadStoredSettings,
+  type EntranceSettingMode,
+  type SthenoSettings,
+} from "./types/settings";
 import "./App.css";
 import { createVfxOverlay } from "./engine/vfxOverlay";
 import {
@@ -34,16 +39,38 @@ import {
   type VisualizerMode,
 } from "./engine/audioVisualizer";
 import { startPinBarsAboveTaskbar } from "./engine/pinBarsAboveTaskbar";
-
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 extensions.add(Live2DPlugin);
 Live2DModel.registerTicker(Ticker);
 
 const MODEL_URL = "/avatars/stheno_original/stheno.model3.json";
+const ZERO_BANDS = new Float32Array(24);
+const LAST_ENTRANCE_MODE_KEY = "stheno.lastEntranceMode.v1";
+const RANDOM_ENTRANCE_MODES = [
+  "hop",
+  "curtain",
+  "slide-left",
+  "slide-right",
+] as const;
 
-// Đổi thủ công giữa "bars" (thanh sóng dưới chân) và "halo" (vòng tròn sau đầu)
-// Sau này sẽ nối trực tiếp vào cài đặt trong Settings UI
-const DEFAULT_VISUALIZER_MODE: VisualizerMode = "bars";
+function resolveEntranceMode(mode: EntranceSettingMode): EntranceMode {
+  if (mode !== "random") return mode;
+  let last: string | null = null;
+  try {
+    last = window.localStorage.getItem(LAST_ENTRANCE_MODE_KEY);
+  } catch {
+    // Bỏ qua nếu storage bị chặn
+  }
+  const pool = RANDOM_ENTRANCE_MODES.filter((m) => m !== last);
+  const picked = pool[Math.floor(Math.random() * pool.length)];
+  try {
+    window.localStorage.setItem(LAST_ENTRANCE_MODE_KEY, picked);
+  } catch {
+    // Bỏ qua nếu storage bị chặn
+  }
+  return picked;
+}
 
 const HEADPAT_LINES = [
   "Hửm? Tự nhiên xoa đầu nữa à...",
@@ -82,27 +109,27 @@ export default function App() {
   const dizzyElRef = useRef<HTMLDivElement | null>(null);
   const dizzySpeechTimerRef = useRef<number | null>(null);
   const vfxElRef = useRef<HTMLDivElement | null>(null);
+  const vfxRef = useRef<ReturnType<typeof createVfxOverlay> | null>(null);
   const pokeHandleRef = useRef<PokeDetectorHandle | null>(null);
   const vizCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const vizRef = useRef<AudioVisualizerController | null>(null);
   const angryActiveRef = useRef(false);
   const lastPokeReplyAtRef = useRef(0);
   const lastPoutReplyAtRef = useRef(0);
-  const modes: EntranceMode[] = [
-    "hop",
-    "curtain",
-    "slide-left",
-    "slide-right",
-    "slide-auto",
-  ];
-  const randomMode = modes[Math.floor(Math.random() * modes.length)];
+  const prevActivityKindRef = useRef<string | null>(null);
+  const disabledIdleByGamingRef = useRef(false);
+  const hiddenByGamingRef = useRef(false);
 
+  const [settings, setSettings] = useState<SthenoSettings>(() => loadStoredSettings());
+  const settingsRef = useRef<SthenoSettings>(settings);
+  settingsRef.current = settings;
+
+  const [motionReady, setMotionReady] = useState(false);
+
+  // Giữ hành vi Idle cũ; sẽ nối startup của tab Avatar / Chung ở bước sau
   const [idleOn, setIdleOn] = useState(true);
-  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(
-    DEFAULT_VISUALIZER_MODE
-  );
-  const visualizerModeRef = useRef<VisualizerMode>(visualizerMode);
-  visualizerModeRef.current = visualizerMode;
+  const idleOnRef = useRef(idleOn);
+  idleOnRef.current = idleOn;
 
   const speech = useSpeechQueue({
     maxChars: 90,
@@ -114,9 +141,144 @@ export default function App() {
   const speechRef = useRef(speech);
   speechRef.current = speech;
 
+  // 1) Audio Visualizer: mode, bật/tắt và đổi màu nói vs nghe nhạc
   useEffect(() => {
-    vizRef.current?.setMode(visualizerMode);
-  }, [visualizerMode]);
+    const viz = vizRef.current;
+    if (!viz) return;
+    viz.setMode(settings.visualizerMode);
+    if (speech.isSpeaking) {
+      viz.setColors(
+        settings.visualizerSpeakColorStart,
+        settings.visualizerSpeakColorEnd
+      );
+    } else {
+      viz.setColors(
+        settings.visualizerColorStart,
+        settings.visualizerColorEnd
+      );
+    }
+    if (!settings.visualizerEnabled) {
+      viz.setBands(ZERO_BANDS);
+    }
+  }, [
+    settings.visualizerEnabled,
+    settings.visualizerMode,
+    settings.visualizerColorStart,
+    settings.visualizerColorEnd,
+    settings.visualizerSpeakColorStart,
+    settings.visualizerSpeakColorEnd,
+    speech.isSpeaking,
+  ]);
+
+  // 2) Ghim bars trên thanh taskbar (tự tắt và trả về 44px khi bỏ chọn hoặc đổi sang halo)
+  useEffect(() => {
+    const shouldPin =
+      settings.visualizerEnabled &&
+      settings.visualizerMode === "bars" &&
+      settings.pinBarsAboveTaskbar;
+    if (!shouldPin) return;
+
+    return startPinBarsAboveTaskbar({
+      baseBottomPx: 44, // Sẽ nối theo showDebugButtons khi qua tab Chung
+      taskbarGapPx: settings.taskbarGapPx,
+      barHeightPx: 42,
+    });
+  }, [
+    settings.visualizerEnabled,
+    settings.visualizerMode,
+    settings.pinBarsAboveTaskbar,
+    settings.taskbarGapPx,
+  ]);
+
+  // 3) Window Watcher: tự khởi động lại khi lưu thay đổi trong tab Hiệu ứng
+  useEffect(() => {
+    if (!motionReady || !settings.windowTrackingEnabled) return;
+    const motionController = controllerRef.current;
+    if (!motionController) return;
+
+    const setMainWindowHidden = (hide: boolean) => {
+      try {
+        const win = getCurrentWindow();
+        const op = hide ? win.hide() : win.show();
+        void op.catch((err) => {
+          console.warn(
+            `[Stheno] Không thể ${hide ? "ẩn" : "hiện"} cửa sổ main:`,
+            err
+          );
+        });
+      } catch (err) {
+        console.warn("[Stheno] Ngoài môi trường Tauri:", err);
+      }
+    };
+
+    const restoreFromGaming = (ctrl?: NaturalMotionController | null) => {
+      if (hiddenByGamingRef.current) {
+        hiddenByGamingRef.current = false;
+        setMainWindowHidden(false);
+      }
+      if (disabledIdleByGamingRef.current) {
+        disabledIdleByGamingRef.current = false;
+        ctrl?.setIdleEnabled(idleOnRef.current);
+      }
+    };
+
+    const extraKeywords = settings.privateKeywords
+      .split(",")
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
+
+    const stop = startWindowWatcher({
+      dwellMs: settings.windowDwellMs,
+      cooldownMs: settings.windowCooldownMs,
+      idleThresholdSec: settings.idleThresholdSec,
+      browserSiteTracking: settings.browserSiteTracking,
+      privateKeywords: extraKeywords,
+      debug: settings.windowDebugLog,
+      onChange: (_info, kind) => {
+        const s = settingsRef.current;
+
+        // Rời khỏi game thì hiện lại cửa sổ và khôi phục trạng thái Idle trước đó
+        if (prevActivityKindRef.current === "gaming" && kind !== "gaming") {
+          restoreFromGaming(motionController);
+        }
+        prevActivityKindRef.current = kind;
+
+        if (kind === "coding") {
+          motionController.wakeUp();
+          vfxRef.current?.spawnSparkle(1);
+        } else if (kind === "gaming") {
+          if (s.gamingBehavior === "disable_idle") {
+            disabledIdleByGamingRef.current = true;
+            motionController.setIdleEnabled(false);
+          } else if (s.gamingBehavior === "minimize") {
+            hiddenByGamingRef.current = true;
+            disabledIdleByGamingRef.current = true;
+            motionController.setIdleEnabled(false);
+            speechRef.current.interrupt();
+            setMainWindowHidden(true);
+          }
+        } else if (kind === "idle") {
+          motionController.triggerIdleAction("nap");
+        }
+      },
+    });
+
+    return () => {
+      stop();
+      prevActivityKindRef.current = null;
+      restoreFromGaming(controllerRef.current);
+    };
+  }, [
+    motionReady,
+    settings.windowTrackingEnabled,
+    settings.browserSiteTracking,
+    settings.gamingBehavior,
+    settings.windowDwellMs,
+    settings.windowCooldownMs,
+    settings.idleThresholdSec,
+    settings.privateKeywords,
+    settings.windowDebugLog,
+  ]);
 
   useEffect(() => {
     const container = canvasHostRef.current;
@@ -125,12 +287,16 @@ export default function App() {
     const vfx = vfxElRef.current
       ? createVfxOverlay(vfxElRef.current, { heartDelayMs: 2000 })
       : null;
+    vfxRef.current = vfx;
 
+    const initSettings = settingsRef.current;
     const viz = vizCanvasRef.current
       ? createAudioVisualizer({
         canvas: vizCanvasRef.current,
-        mode: visualizerModeRef.current,
+        mode: initSettings.visualizerMode,
         barCount: 24,
+        colorStart: initSettings.visualizerColorStart,
+        colorEnd: initSettings.visualizerColorEnd,
       })
       : null;
     vizRef.current = viz;
@@ -145,7 +311,8 @@ export default function App() {
 
     if (viz) {
       (window as unknown as Record<string, unknown>).__sthenoViz = {
-        setMode: (mode: VisualizerMode) => setVisualizerMode(mode),
+        setMode: (mode: VisualizerMode) =>
+          setSettings((prev) => ({ ...prev, visualizerMode: mode })),
         setBands: (bands: ArrayLike<number>) => viz.setBands(bands),
         attachAudio: (audio: HTMLAudioElement) => viz.attachAudioElement(audio),
         demo: () => {
@@ -180,14 +347,11 @@ export default function App() {
     let runaway: ReturnType<typeof createRunawayController> | null = null;
     let disposeCursor: (() => void) | null = null;
     let disposeHeadpat: (() => void) | null = null;
-    let stopWindowWatcher: (() => void) | null = null;
-    let stopPinBars: (() => void) | null = null;
     let stopEntrance: () => void = () => { };
     let stopHeartbeat: () => void = () => { };
     let unlistenTray: (() => void) | null = null;
     let unlistenSettings: (() => void) | null = null;
     let unlistenAudio: (() => void) | null = null;
-
 
     (async () => {
       if (!("Live2DCubismCore" in window)) {
@@ -288,18 +452,26 @@ export default function App() {
 
       controller = motionController;
       controllerRef.current = motionController;
+      setMotionReady(true);
 
       stopHeartbeat = startPresenceHeartbeat();
       const launchEntrance = (
-        mode: EntranceMode = randomMode,
+        modeOverride?: EntranceSettingMode,
         force = false,
         fakeElapsedMs?: number | null
       ) => {
         const targetEl = canvasHostRef.current;
         if (!targetEl) return () => { };
+        const s = settingsRef.current;
+        if (!s.entranceEnabled && !force) {
+          targetEl.classList.remove("stheno-enter-hidden");
+          return () => { };
+        }
+        const resolved = resolveEntranceMode(modeOverride ?? s.entranceMode);
         return playEntranceAnimation({
           targetEl,
-          mode,
+          mode: resolved,
+          useScreenEdge: s.entranceUseScreenEdge,
           force,
           fakeElapsedMs,
           onLand: () => {
@@ -307,33 +479,21 @@ export default function App() {
             vfx?.spawnSparkle(1);
             vfx?.spawnSparkle(-1);
           },
-          onGreet: (text) => speechRef.current.say(text),
+          onGreet: (text) => {
+            if (settingsRef.current.entranceGreetingEnabled) {
+              speechRef.current.say(text);
+            }
+          },
         });
       };
-      stopEntrance = launchEntrance(randomMode);
-      (window as unknown as Record<string, unknown>).__sthenoEntrance = {
-        replay: (mode: EntranceMode = "hop", fakeElapsedMs = 24 * 60 * 60_000) =>
-          launchEntrance(mode, true, fakeElapsedMs),
-      };
 
-      stopWindowWatcher = startWindowWatcher({
-        debug: true,
-        onChange: (_info, kind) => {
-          if (kind === "coding") {
-            motionController.wakeUp();
-            vfx?.spawnSparkle(1);
-          } else if (kind === "gaming") {
-            motionController.setIdleEnabled(false);
-          } else if (kind === "idle") {
-            motionController.triggerIdleAction("nap");
-          }
-        },
-      });
-      stopPinBars = startPinBarsAboveTaskbar({
-        baseBottomPx: 44,
-        taskbarGapPx: 6,
-        barHeightPx: 42,
-      });
+      stopEntrance = launchEntrance();
+      (window as unknown as Record<string, unknown>).__sthenoEntrance = {
+        replay: (
+          mode?: EntranceSettingMode,
+          fakeElapsedMs = 24 * 60 * 60_000
+        ) => launchEntrance(mode, true, fakeElapsedMs),
+      };
 
       runaway = createRunawayController({
         pokesWhilePoutingToFlee: 1,
@@ -451,6 +611,7 @@ export default function App() {
       if (event.payload === "toggle_idle") {
         setIdleOn((prev) => {
           const next = !prev;
+          disabledIdleByGamingRef.current = false;
           controllerRef.current?.setIdleEnabled(next);
           return next;
         });
@@ -468,27 +629,40 @@ export default function App() {
       else unlistenTray = fn;
     });
 
-    void listen<SthenoSettings>("settings-updated", (event) => {
-      setIdleOn(event.payload.idleMotionEnabled);
-      controllerRef.current?.setIdleEnabled(event.payload.idleMotionEnabled);
-      // Sau này khi thêm visualizerMode vào SthenoSettings thì mở dòng dưới:
-      // if (event.payload.visualizerMode) {
-      //   setVisualizerMode(event.payload.visualizerMode);
-      // }
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlistenSettings = fn;
-    });
-
     void listen<number[]>("stheno://audio-bands", (event) => {
-      viz?.setBands(event.payload);
+      const s = settingsRef.current;
+      if (!s.visualizerEnabled) return;
+      const payload = event.payload;
+      if (!Array.isArray(payload)) return;
+
+      let maxVal = 0;
+      for (let i = 0; i < payload.length; i++) {
+        if (payload[i] > maxVal) maxVal = payload[i];
+      }
+      if (maxVal <= s.audioThreshold) {
+        viz?.setBands(ZERO_BANDS);
+        return;
+      }
+      viz?.setBands(payload);
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenAudio = fn;
     });
 
+    void listen<SthenoSettings>("settings-updated", (event) => {
+      const next: SthenoSettings = { ...DEFAULT_SETTINGS, ...event.payload };
+      setSettings(next);
+      setIdleOn(next.idleMotionEnabled);
+      disabledIdleByGamingRef.current = false;
+      controllerRef.current?.setIdleEnabled(next.idleMotionEnabled);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenSettings = fn;
+    });
+
     return () => {
       cancelled = true;
+      setMotionReady(false);
       if (dizzySpeechTimerRef.current !== null) {
         window.clearTimeout(dizzySpeechTimerRef.current);
         dizzySpeechTimerRef.current = null;
@@ -498,8 +672,9 @@ export default function App() {
       viz?.destroy();
       vizRef.current = null;
       delete (window as unknown as Record<string, unknown>).__sthenoViz;
-      unlistenAudio?.();
+
       vfx?.destroy();
+      vfxRef.current = null;
       stopEntrance();
       stopHeartbeat();
       delete (window as unknown as Record<string, unknown>).__sthenoEntrance;
@@ -508,10 +683,7 @@ export default function App() {
       document.documentElement.style.removeProperty("--stheno-zoom-offset-y");
       unlistenTray?.();
       unlistenSettings?.();
-      stopWindowWatcher?.();
-      stopWindowWatcher = null;
-      stopPinBars?.();
-      stopPinBars = null;
+      unlistenAudio?.();
       dragHandleRef.current?.dispose();
       dragHandleRef.current = null;
       runaway?.destroy();
@@ -557,6 +729,7 @@ export default function App() {
   const toggleIdle = () => {
     const next = !idleOn;
     setIdleOn(next);
+    disabledIdleByGamingRef.current = false;
     controllerRef.current?.setIdleEnabled(next);
   };
 
@@ -573,7 +746,7 @@ export default function App() {
   };
 
   const vizStyle: React.CSSProperties =
-    visualizerMode === "halo"
+    settings.visualizerMode === "halo"
       ? {
         position: "absolute",
         inset: 0,
@@ -581,6 +754,7 @@ export default function App() {
         height: "100%",
         pointerEvents: "none",
         zIndex: 0,
+        visibility: settings.visualizerEnabled ? "visible" : "hidden",
         transformOrigin: "50% 18%",
         transform:
           "translateY(var(--stheno-vfx-shift-y, 0px)) scale(var(--stheno-vfx-scale, 1))",
@@ -595,6 +769,7 @@ export default function App() {
         pointerEvents: "none",
         zIndex: 3,
         opacity: 0.85,
+        visibility: settings.visualizerEnabled ? "visible" : "hidden",
       };
 
   return (
@@ -602,7 +777,9 @@ export default function App() {
       <canvas
         ref={vizCanvasRef}
         className={
-          visualizerMode === "halo" ? "stheno-audio-halo" : "stheno-audio-viz"
+          settings.visualizerMode === "halo"
+            ? "stheno-audio-halo"
+            : "stheno-audio-viz"
         }
         style={vizStyle}
         aria-hidden="true"

@@ -326,7 +326,13 @@ export default function SettingsApp() {
 
     const winMinimize = () => void getCurrentWindow().minimize().catch(() => { });
     const winToggleMax = () => void getCurrentWindow().toggleMaximize().catch(() => { });
-    const winHide = () => void getCurrentWindow().hide().catch(() => { });
+    const winHide = () => {
+        void getCurrentWindow()
+            .hide()
+            .catch((error: unknown) =>
+                console.error("Không thể đóng cửa sổ cài đặt:", error)
+            );
+    };
 
     const dimStyle = (active: boolean): React.CSSProperties | undefined =>
         active ? undefined : { opacity: 0.5 };
@@ -350,7 +356,7 @@ export default function SettingsApp() {
                             <rect x="2" y="2" width="8" height="8" stroke="currentColor" strokeWidth="1.2" />
                         </svg>
                     </button>
-                    <button type="button" className="st-win-btn close" onClick={winHide} aria-label="Ẩn">
+                    <button type="button" className="st-win-btn close" onClick={winHide} aria-label="Đóng cửa sổ cài đặt">
                         <svg width="12" height="12" viewBox="0 0 12 12">
                             <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.2" />
                         </svg>
