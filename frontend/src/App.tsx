@@ -33,6 +33,8 @@ import {
   type AudioVisualizerController,
   type VisualizerMode,
 } from "./engine/audioVisualizer";
+import { startPinBarsAboveTaskbar } from "./engine/pinBarsAboveTaskbar";
+
 
 extensions.add(Live2DPlugin);
 Live2DModel.registerTicker(Ticker);
@@ -41,7 +43,7 @@ const MODEL_URL = "/avatars/stheno_original/stheno.model3.json";
 
 // Đổi thủ công giữa "bars" (thanh sóng dưới chân) và "halo" (vòng tròn sau đầu)
 // Sau này sẽ nối trực tiếp vào cài đặt trong Settings UI
-const DEFAULT_VISUALIZER_MODE: VisualizerMode = "halo";
+const DEFAULT_VISUALIZER_MODE: VisualizerMode = "bars";
 
 const HEADPAT_LINES = [
   "Hửm? Tự nhiên xoa đầu nữa à...",
@@ -179,6 +181,7 @@ export default function App() {
     let disposeCursor: (() => void) | null = null;
     let disposeHeadpat: (() => void) | null = null;
     let stopWindowWatcher: (() => void) | null = null;
+    let stopPinBars: (() => void) | null = null;
     let stopEntrance: () => void = () => { };
     let stopHeartbeat: () => void = () => { };
     let unlistenTray: (() => void) | null = null;
@@ -325,6 +328,11 @@ export default function App() {
             motionController.triggerIdleAction("nap");
           }
         },
+      });
+      stopPinBars = startPinBarsAboveTaskbar({
+        baseBottomPx: 44,
+        taskbarGapPx: 6,
+        barHeightPx: 42,
       });
 
       runaway = createRunawayController({
@@ -502,6 +510,8 @@ export default function App() {
       unlistenSettings?.();
       stopWindowWatcher?.();
       stopWindowWatcher = null;
+      stopPinBars?.();
+      stopPinBars = null;
       dragHandleRef.current?.dispose();
       dragHandleRef.current = null;
       runaway?.destroy();
@@ -579,7 +589,7 @@ export default function App() {
         position: "absolute",
         left: 12,
         right: 12,
-        bottom: 44, // Đặt ngay trên cụm nút Idle / Chớp mắt / Thử nói
+        bottom: "var(--stheno-bars-bottom, 44px)",
         width: "calc(100% - 24px)",
         height: 42,
         pointerEvents: "none",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -7,10 +7,13 @@ import {
     SETTINGS_STORAGE_KEY,
     loadStoredMemories,
     loadStoredSettings,
+    type EntranceSettingMode,
+    type GamingWindowBehavior,
     type MemoryItem,
     type MemorySubject,
     type SettingsTab,
     type SthenoSettings,
+    type VisualizerSettingMode,
 } from "./types/settings";
 import "./Settings.css";
 
@@ -18,8 +21,11 @@ const NAV_ITEMS: { id: SettingsTab; label: string }[] = [
     { id: "general", label: "Chung" },
     { id: "ai", label: "AI Model" },
     { id: "avatar", label: "Avatar" },
+    { id: "effects", label: "Hiệu ứng" },
     { id: "memory", label: "Bộ nhớ" },
 ];
+
+const DEFAULT_OLLAMA_MODELS = ["stheno-v2-q6:latest", "qwen3.5:4b"];
 
 function NavIcon({ id }: { id: SettingsTab }) {
     if (id === "general") {
@@ -51,6 +57,13 @@ function NavIcon({ id }: { id: SettingsTab }) {
             </svg>
         );
     }
+    if (id === "effects") {
+        return (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z" />
+            </svg>
+        );
+    }
     return (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
             <ellipse cx="12" cy="5" rx="8" ry="3" />
@@ -62,9 +75,11 @@ function NavIcon({ id }: { id: SettingsTab }) {
 
 function Toggle({
     checked,
+    disabled,
     onChange,
 }: {
     checked: boolean;
+    disabled?: boolean;
     onChange: (next: boolean) => void;
 }) {
     return (
@@ -72,9 +87,72 @@ function Toggle({
             type="button"
             role="switch"
             aria-checked={checked}
+            disabled={disabled}
             className={`st-switch ${checked ? "on" : ""}`}
-            onClick={() => onChange(!checked)}
+            style={disabled ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
+            onClick={() => {
+                if (!disabled) onChange(!checked);
+            }}
         />
+    );
+}
+
+function ColorPair({
+    start,
+    end,
+    disabled,
+    onChangeStart,
+    onChangeEnd,
+}: {
+    start: string;
+    end: string;
+    disabled?: boolean;
+    onChangeStart: (v: string) => void;
+    onChangeEnd: (v: string) => void;
+}) {
+    const pickerStyle: React.CSSProperties = {
+        width: 30,
+        height: 24,
+        padding: 1,
+        borderRadius: 6,
+        border: "1px solid rgba(255, 255, 255, 0.18)",
+        background: "transparent",
+        cursor: disabled ? "not-allowed" : "pointer",
+    };
+
+    return (
+        <div
+            style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                opacity: disabled ? 0.45 : 1,
+            }}
+        >
+            <input
+                type="color"
+                value={start}
+                disabled={disabled}
+                style={pickerStyle}
+                aria-label="Màu bắt đầu"
+                onChange={(e) => onChangeStart(e.target.value)}
+            />
+            <span className="st-row-desc" style={{ fontSize: 11, fontFamily: "monospace" }}>
+                {start}
+            </span>
+            <span className="st-row-desc">→</span>
+            <input
+                type="color"
+                value={end}
+                disabled={disabled}
+                style={pickerStyle}
+                aria-label="Màu kết thúc"
+                onChange={(e) => onChangeEnd(e.target.value)}
+            />
+            <span className="st-row-desc" style={{ fontSize: 11, fontFamily: "monospace" }}>
+                {end}
+            </span>
+        </div>
     );
 }
 
@@ -83,32 +161,62 @@ export default function SettingsApp() {
     const [saved, setSaved] = useState<SthenoSettings>(() => loadStoredSettings());
     const [draft, setDraft] = useState<SthenoSettings>(() => loadStoredSettings());
     const [toast, setToast] = useState<string | null>(null);
+    const toastTimerRef = useRef<number | null>(null);
 
     // Mic test state
     const [testingMic, setTestingMic] = useState(false);
     const [micLevel, setMicLevel] = useState(0);
 
-    // Ollama connection test state
+    // Ollama connection test + dynamic model list
     const [connState, setConnState] = useState<"idle" | "checking" | "ok" | "err">("idle");
     const [connNote, setConnNote] = useState("");
+    const [availableModels, setAvailableModels] = useState<string[]>([]);
 
     // Memory state
     const [memories, setMemories] = useState<MemoryItem[]>(() => loadStoredMemories());
     const [memFilter, setMemFilter] = useState<"all" | "pinned" | MemorySubject>("all");
     const [memQuery, setMemQuery] = useState("");
     const [newMemText, setNewMemText] = useState("");
+    const [newMemAliases, setNewMemAliases] = useState("");
     const [newMemSubject, setNewMemSubject] = useState<MemorySubject>("user");
+    const [confirmClearMem, setConfirmClearMem] = useState(false);
 
     const isDirty = JSON.stringify(draft) !== JSON.stringify(saved);
+
+    const modelOptions = useMemo(
+        () =>
+            Array.from(
+                new Set([
+                    ...DEFAULT_OLLAMA_MODELS,
+                    draft.ollamaModel,
+                    ...availableModels,
+                ].filter(Boolean))
+            ),
+        [draft.ollamaModel, availableModels]
+    );
 
     const update = <K extends keyof SthenoSettings>(key: K, value: SthenoSettings[K]) => {
         setDraft((prev) => ({ ...prev, [key]: value }));
     };
 
     const showToast = (msg: string) => {
+        if (toastTimerRef.current !== null) {
+            window.clearTimeout(toastTimerRef.current);
+        }
         setToast(msg);
-        window.setTimeout(() => setToast(null), 2200);
+        toastTimerRef.current = window.setTimeout(() => {
+            toastTimerRef.current = null;
+            setToast(null);
+        }, 2200);
     };
+
+    useEffect(() => {
+        return () => {
+            if (toastTimerRef.current !== null) {
+                window.clearTimeout(toastTimerRef.current);
+            }
+        };
+    }, []);
 
     // Persist memories immediately (sau này đổi thành API SQLite backend)
     useEffect(() => {
@@ -135,7 +243,13 @@ export default function SettingsApp() {
                 if ((memFilter === "user" || memFilter === "stheno") && m.subject !== memFilter) {
                     return false;
                 }
-                if (q && !m.text.toLowerCase().includes(q)) return false;
+                if (q) {
+                    const hitText = m.text.toLowerCase().includes(q);
+                    const hitAlias = (m.aliases ?? []).some((a) =>
+                        a.toLowerCase().includes(q)
+                    );
+                    if (!hitText && !hitAlias) return false;
+                }
                 return true;
             })
             .sort((a, b) => Number(b.pinned) - Number(a.pinned));
@@ -161,10 +275,17 @@ export default function SettingsApp() {
             const res = await fetch(`${draft.ollamaUrl.replace(/\/$/, "")}/api/tags`);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = (await res.json()) as { models?: { name: string }[] };
-            const hasModel = data.models?.some((m) => m.name === draft.ollamaModel);
+            const names = (data.models ?? [])
+                .map((m) => m.name)
+                .filter((n): n is string => Boolean(n));
+            if (names.length > 0) setAvailableModels(names);
+
+            const hasModel = names.includes(draft.ollamaModel);
             setConnState("ok");
             setConnNote(
-                hasModel ? `Sẵn sàng (${draft.ollamaModel})` : "Đã kết nối Ollama (chưa thấy model này)"
+                hasModel
+                    ? `Sẵn sàng (${draft.ollamaModel})`
+                    : `Đã kết nối (${names.length} model, chưa thấy ${draft.ollamaModel})`
             );
         } catch {
             setConnState("err");
@@ -175,20 +296,40 @@ export default function SettingsApp() {
     const handleAddMemory = () => {
         const cleaned = newMemText.trim();
         if (!cleaned) return;
+        const aliases = newMemAliases
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
         const item: MemoryItem = {
             id: `m-${Date.now()}`,
             subject: newMemSubject,
             text: cleaned,
+            aliases: aliases.length > 0 ? aliases : undefined,
             pinned: false,
             createdAt: new Date().toISOString().slice(0, 10),
         };
         setMemories((prev) => [item, ...prev]);
         setNewMemText("");
+        setNewMemAliases("");
+    };
+
+    const handleClearAllMemories = () => {
+        if (!confirmClearMem) {
+            setConfirmClearMem(true);
+            window.setTimeout(() => setConfirmClearMem(false), 3500);
+            return;
+        }
+        setMemories([]);
+        setConfirmClearMem(false);
+        showToast("Đã xóa toàn bộ ký ức cục bộ");
     };
 
     const winMinimize = () => void getCurrentWindow().minimize().catch(() => { });
     const winToggleMax = () => void getCurrentWindow().toggleMaximize().catch(() => { });
     const winHide = () => void getCurrentWindow().hide().catch(() => { });
+
+    const dimStyle = (active: boolean): React.CSSProperties | undefined =>
+        active ? undefined : { opacity: 0.5 };
 
     return (
         <div className="st-shell">
@@ -244,7 +385,7 @@ export default function SettingsApp() {
                         {tab === "general" && (
                             <>
                                 <h1 className="st-page-title">Chung</h1>
-                                <p className="st-page-sub">Âm thanh đầu vào, hành vi ngắt lời và cửa sổ overlay.</p>
+                                <p className="st-page-sub">Âm thanh đầu vào, hội thoại, zoom và cửa sổ overlay.</p>
 
                                 <div className="st-section-label">Âm thanh & hội thoại</div>
                                 <div className="st-card">
@@ -295,7 +436,7 @@ export default function SettingsApp() {
                                     </div>
                                 </div>
 
-                                <div className="st-section-label">Hiển thị overlay</div>
+                                <div className="st-section-label">Cửa sổ overlay & zoom</div>
                                 <div className="st-card">
                                     <div className="st-row">
                                         <div className="st-row-info">
@@ -310,6 +451,90 @@ export default function SettingsApp() {
 
                                     <div className="st-row">
                                         <div className="st-row-info">
+                                            <div className="st-row-title">Khóa vị trí (positionLocked)</div>
+                                            <div className="st-row-desc">Chặn kéo thả hoặc tự trượt cửa sổ khi vô tình chạm chuột.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.positionLocked}
+                                            onChange={(v) => update("positionLocked", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Tỉ lệ phóng to (Zoom)</div>
+                                            <div className="st-row-desc">Đồng bộ với Ctrl + cuộn chuột trên nhân vật (0.4x – 1.65x).</div>
+                                        </div>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <div className="st-range-wrap">
+                                                <input
+                                                    className="st-range"
+                                                    type="range"
+                                                    min={0.4}
+                                                    max={1.65}
+                                                    step={0.05}
+                                                    value={draft.zoomScale}
+                                                    onChange={(e) => update("zoomScale", Number(e.target.value))}
+                                                />
+                                                <span className="st-range-val">{draft.zoomScale.toFixed(2)}x</span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className="st-btn"
+                                                onClick={() => update("zoomScale", 1)}
+                                            >
+                                                1.0x
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Hiện nút debug dưới đáy</div>
+                                            <div className="st-row-desc">Cụm 3 nút Idle / Chớp mắt / Thử nói ở mép dưới overlay.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.showDebugButtons}
+                                            onChange={(v) => update("showDebugButtons", v)}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="st-section-label">Bong bóng thoại</div>
+                                <div className="st-card">
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Hiện bong bóng thoại</div>
+                                            <div className="st-row-desc">Hiển thị phụ đề ngắn trên đầu Stheno khi nói hoặc phản ứng.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.speechBubbleEnabled}
+                                            onChange={(v) => update("speechBubbleEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.speechBubbleEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Độ dài tối đa mỗi câu</div>
+                                            <div className="st-row-desc">Số ký tự trước khi tự tách sang nhịp bong bóng tiếp theo.</div>
+                                        </div>
+                                        <div className="st-range-wrap">
+                                            <input
+                                                className="st-range"
+                                                type="range"
+                                                min={40}
+                                                max={160}
+                                                step={10}
+                                                disabled={!draft.speechBubbleEnabled}
+                                                value={draft.subtitleMaxChars}
+                                                onChange={(e) => update("subtitleMaxChars", Number(e.target.value))}
+                                            />
+                                            <span className="st-range-val">{draft.subtitleMaxChars}</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.speechBubbleEnabled)}>
+                                        <div className="st-row-info">
                                             <div className="st-row-title">Thời gian ẩn bong bóng thoại</div>
                                             <div className="st-row-desc">Số giây giữ phụ đề sau khi nói xong câu cuối.</div>
                                         </div>
@@ -320,6 +545,7 @@ export default function SettingsApp() {
                                                 min={1}
                                                 max={8}
                                                 step={0.5}
+                                                disabled={!draft.speechBubbleEnabled}
                                                 value={draft.subtitleHideSec}
                                                 onChange={(e) => update("subtitleHideSec", Number(e.target.value))}
                                             />
@@ -335,7 +561,7 @@ export default function SettingsApp() {
                                         <button
                                             type="button"
                                             className="st-btn danger"
-                                            onClick={() => setDraft(DEFAULT_SETTINGS)}
+                                            onClick={() => setDraft({ ...DEFAULT_SETTINGS })}
                                         >
                                             Đặt lại
                                         </button>
@@ -354,15 +580,18 @@ export default function SettingsApp() {
                                     <div className="st-row">
                                         <div className="st-row-info">
                                             <div className="st-row-title">Model Ollama</div>
-                                            <div className="st-row-desc">Model hội thoại chạy cục bộ trên RTX 4060.</div>
+                                            <div className="st-row-desc">Tự động cập nhật danh sách khi bấm Kiểm tra kết nối.</div>
                                         </div>
                                         <select
                                             className="st-select"
                                             value={draft.ollamaModel}
                                             onChange={(e) => update("ollamaModel", e.target.value)}
                                         >
-                                            <option value="stheno-v2-q6:latest">stheno-v2-q6:latest</option>
-                                            <option value="qwen3.5:4b">qwen3.5:4b</option>
+                                            {modelOptions.map((m) => (
+                                                <option key={m} value={m}>
+                                                    {m}
+                                                </option>
+                                            ))}
                                         </select>
                                     </div>
 
@@ -461,7 +690,7 @@ export default function SettingsApp() {
                         {tab === "avatar" && (
                             <>
                                 <h1 className="st-page-title">Avatar</h1>
-                                <p className="st-page-sub">Chọn engine hiển thị, model và hành vi chuyển động.</p>
+                                <p className="st-page-sub">Chọn engine hiển thị, chuyển động, tương tác chuột và VFX.</p>
 
                                 <div className="st-section-label">Engine nhân vật</div>
                                 <div className="st-engine-grid">
@@ -545,6 +774,401 @@ export default function SettingsApp() {
                                         </select>
                                     </div>
                                 </div>
+
+                                <div className="st-section-label">Tương tác & VFX</div>
+                                <div className="st-card">
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Xoa đầu (Headpat)</div>
+                                            <div className="st-row-desc">Phản ứng thích thú, đỏ mặt và thả tim khi rê chuột trên đầu.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.headpatEnabled}
+                                            onChange={(v) => update("headpatEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Chọt dỗi (Poke / Pout)</div>
+                                            <div className="st-row-desc">Click liên tiếp khiến Stheno giật mình, phồng má và dỗi.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.pokeEnabled}
+                                            onChange={(v) => update("pokeEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.pokeEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Bỏ chạy khi dỗi (Runaway)</div>
+                                            <div className="st-row-desc">Trượt trốn sang chỗ khác nếu bạn tiếp tục chọc lúc đang dỗi.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.runawayEnabled}
+                                            disabled={!draft.pokeEnabled}
+                                            onChange={(v) => update("runawayEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Chóng mặt khi lắc mạnh (Dizzy)</div>
+                                            <div className="st-row-desc">Hiện vòng sao xoay trên đầu nếu lắc cửa sổ liên tục.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.dizzyEnabled}
+                                            onChange={(v) => update("dizzyEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Hiệu ứng VFX trên đầu</div>
+                                            <div className="st-row-desc">Bật các ký hiệu tim, gân xanh, Zzz, ?, ♪, ✦ trên overlay.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.vfxEnabled}
+                                            onChange={(v) => update("vfxEnabled", v)}
+                                        />
+                                    </div>
+                                </div>
+                            </>
+                        )}
+
+                        {tab === "effects" && (
+                            <>
+                                <h1 className="st-page-title">Hiệu ứng & Tracking</h1>
+                                <p className="st-page-sub">
+                                    Hiệu ứng xuất hiện, Audio Visualizer và theo dõi cửa sổ đang mở.
+                                </p>
+
+                                <div className="st-section-label">Hiệu ứng xuất hiện (Entrance)</div>
+                                <div className="st-card">
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Bật hoạt ảnh xuất hiện</div>
+                                            <div className="st-row-desc">Chạy hiệu ứng mỗi lần khởi động app thay vì hiện đột ngột.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.entranceEnabled}
+                                            onChange={(v) => update("entranceEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.entranceEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Kiểu xuất hiện</div>
+                                            <div className="st-row-desc">Ngẫu nhiên hoặc cố định một kiểu yêu thích.</div>
+                                        </div>
+                                        <select
+                                            className="st-select"
+                                            disabled={!draft.entranceEnabled}
+                                            value={draft.entranceMode}
+                                            onChange={(e) =>
+                                                update("entranceMode", e.target.value as EntranceSettingMode)
+                                            }
+                                        >
+                                            <option value="random">Ngẫu nhiên (Random)</option>
+                                            <option value="hop">Bật nhảy từ taskbar</option>
+                                            <option value="curtain">Vén màn hai bên</option>
+                                            <option value="slide-left">Lao từ mép trái</option>
+                                            <option value="slide-right">Lao từ mép phải</option>
+                                            <option value="slide-auto">Tự chọn mép gần nhất</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.entranceEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Lao từ ngoài mép màn hình thật</div>
+                                            <div className="st-row-desc">Tắt nếu muốn trượt CSS gọn trong khung cửa sổ.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.entranceUseScreenEdge}
+                                            disabled={!draft.entranceEnabled}
+                                            onChange={(v) => update("entranceUseScreenEdge", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.entranceEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Câu chào khi mở app</div>
+                                            <div className="st-row-desc">Chọn lời chào theo thời gian vắng mặt và giờ trong ngày.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.entranceGreetingEnabled}
+                                            disabled={!draft.entranceEnabled}
+                                            onChange={(v) => update("entranceGreetingEnabled", v)}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="st-section-label">Audio Visualizer (WASAPI)</div>
+                                <div className="st-card">
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Bật sóng nhạc / giọng nói</div>
+                                            <div className="st-row-desc">Bắt âm thanh hệ thống từ Rust loopback (0 MB VRAM).</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.visualizerEnabled}
+                                            onChange={(v) => update("visualizerEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.visualizerEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Vị trí hiển thị</div>
+                                            <div className="st-row-desc">Thanh sóng sát đáy chân hoặc vòng tròn sau lưng đầu.</div>
+                                        </div>
+                                        <select
+                                            className="st-select"
+                                            disabled={!draft.visualizerEnabled}
+                                            value={draft.visualizerMode}
+                                            onChange={(e) =>
+                                                update("visualizerMode", e.target.value as VisualizerSettingMode)
+                                            }
+                                        >
+                                            <option value="bars">Thanh sóng dưới chân (bars)</option>
+                                            <option value="halo">Vòng tròn sau đầu (halo)</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.visualizerEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Màu khi phát nhạc / nền</div>
+                                            <div className="st-row-desc">Dải chuyển màu chính của Visualizer.</div>
+                                        </div>
+                                        <ColorPair
+                                            start={draft.visualizerColorStart}
+                                            end={draft.visualizerColorEnd}
+                                            disabled={!draft.visualizerEnabled}
+                                            onChangeStart={(v) => update("visualizerColorStart", v)}
+                                            onChangeEnd={(v) => update("visualizerColorEnd", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.visualizerEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Màu khi Stheno nói</div>
+                                            <div className="st-row-desc">Tách màu riêng để phân biệt giọng nói với nhạc nền.</div>
+                                        </div>
+                                        <ColorPair
+                                            start={draft.visualizerSpeakColorStart}
+                                            end={draft.visualizerSpeakColorEnd}
+                                            disabled={!draft.visualizerEnabled}
+                                            onChangeStart={(v) => update("visualizerSpeakColorStart", v)}
+                                            onChangeEnd={(v) => update("visualizerSpeakColorEnd", v)}
+                                        />
+                                    </div>
+
+                                    <div
+                                        className="st-row"
+                                        style={dimStyle(draft.visualizerEnabled && draft.visualizerMode === "bars")}
+                                    >
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Ghim thanh bars trên taskbar</div>
+                                            <div className="st-row-desc">Tự đẩy bars lên mép trên taskbar kể cả khi kéo chân xuống sâu.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.pinBarsAboveTaskbar}
+                                            disabled={!draft.visualizerEnabled || draft.visualizerMode !== "bars"}
+                                            onChange={(v) => update("pinBarsAboveTaskbar", v)}
+                                        />
+                                    </div>
+
+                                    <div
+                                        className="st-row"
+                                        style={dimStyle(
+                                            draft.visualizerEnabled &&
+                                            draft.visualizerMode === "bars" &&
+                                            draft.pinBarsAboveTaskbar
+                                        )}
+                                    >
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Khoảng hở trên taskbar</div>
+                                            <div className="st-row-desc">Đệm pixel giữa đáy thanh sóng và mép trên taskbar.</div>
+                                        </div>
+                                        <div className="st-range-wrap">
+                                            <input
+                                                className="st-range"
+                                                type="range"
+                                                min={0}
+                                                max={24}
+                                                step={1}
+                                                disabled={
+                                                    !draft.visualizerEnabled ||
+                                                    draft.visualizerMode !== "bars" ||
+                                                    !draft.pinBarsAboveTaskbar
+                                                }
+                                                value={draft.taskbarGapPx}
+                                                onChange={(e) => update("taskbarGapPx", Number(e.target.value))}
+                                            />
+                                            <span className="st-range-val">{draft.taskbarGapPx}px</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.visualizerEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Ngưỡng chống nhiễu</div>
+                                            <div className="st-row-desc">Tăng nếu thanh sóng tự nhích nhẹ khi máy im lặng.</div>
+                                        </div>
+                                        <div className="st-range-wrap">
+                                            <input
+                                                className="st-range"
+                                                type="range"
+                                                min={0.01}
+                                                max={0.15}
+                                                step={0.01}
+                                                disabled={!draft.visualizerEnabled}
+                                                value={draft.audioThreshold}
+                                                onChange={(e) => update("audioThreshold", Number(e.target.value))}
+                                            />
+                                            <span className="st-range-val">{draft.audioThreshold.toFixed(2)}</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="st-section-label">Theo dõi cửa sổ đang mở (Win32)</div>
+                                <div className="st-card">
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Bật theo dõi cửa sổ</div>
+                                            <div className="st-row-desc">Nhận diện app đang focus để Stheno đổi mood và phản ứng.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.windowTrackingEnabled}
+                                            onChange={(v) => update("windowTrackingEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Nhận diện tab trình duyệt</div>
+                                            <div className="st-row-desc">Phân biệt YouTube, Gemini, Facebook, GitHub, TikTok...</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.browserSiteTracking}
+                                            disabled={!draft.windowTrackingEnabled}
+                                            onChange={(v) => update("browserSiteTracking", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Hành vi khi vào game</div>
+                                            <div className="st-row-desc">Cách Stheno nhường tài nguyên lúc mở game nặng.</div>
+                                        </div>
+                                        <select
+                                            className="st-select"
+                                            disabled={!draft.windowTrackingEnabled}
+                                            value={draft.gamingBehavior}
+                                            onChange={(e) =>
+                                                update("gamingBehavior", e.target.value as GamingWindowBehavior)
+                                            }
+                                        >
+                                            <option value="disable_idle">Tắt chuyển động rảnh</option>
+                                            <option value="minimize">Tạm ẩn overlay</option>
+                                            <option value="keep">Giữ nguyên bình thường</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Độ trễ chuyển cảnh (dwell)</div>
+                                            <div className="st-row-desc">Thời gian ở lại app mới trước khi kích hoạt phản ứng.</div>
+                                        </div>
+                                        <div className="st-range-wrap">
+                                            <input
+                                                className="st-range"
+                                                type="range"
+                                                min={1000}
+                                                max={15000}
+                                                step={500}
+                                                disabled={!draft.windowTrackingEnabled}
+                                                value={draft.windowDwellMs}
+                                                onChange={(e) => update("windowDwellMs", Number(e.target.value))}
+                                            />
+                                            <span className="st-range-val">{(draft.windowDwellMs / 1000).toFixed(1)}s</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Cooldown phản ứng lặp</div>
+                                            <div className="st-row-desc">Thời gian nghỉ giữa 2 lần phản ứng cùng loại app/site.</div>
+                                        </div>
+                                        <div className="st-range-wrap">
+                                            <input
+                                                className="st-range"
+                                                type="range"
+                                                min={10000}
+                                                max={120000}
+                                                step={5000}
+                                                disabled={!draft.windowTrackingEnabled}
+                                                value={draft.windowCooldownMs}
+                                                onChange={(e) => update("windowCooldownMs", Number(e.target.value))}
+                                            />
+                                            <span className="st-range-val">{Math.round(draft.windowCooldownMs / 1000)}s</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Ngưỡng tính AFK (idle)</div>
+                                            <div className="st-row-desc">Số giây không thao tác phím/chuột trước khi ngủ gật.</div>
+                                        </div>
+                                        <div className="st-range-wrap">
+                                            <input
+                                                className="st-range"
+                                                type="range"
+                                                min={60}
+                                                max={600}
+                                                step={30}
+                                                disabled={!draft.windowTrackingEnabled}
+                                                value={draft.idleThresholdSec}
+                                                onChange={(e) => update("idleThresholdSec", Number(e.target.value))}
+                                            />
+                                            <span className="st-range-val">{draft.idleThresholdSec}s</span>
+                                        </div>
+                                    </div>
+
+                                    <div
+                                        className="st-row"
+                                        style={{
+                                            ...dimStyle(draft.windowTrackingEnabled),
+                                            alignItems: "flex-start",
+                                            flexDirection: "column",
+                                            gap: 8,
+                                        }}
+                                    >
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Từ khóa chặn riêng tư</div>
+                                            <div className="st-row-desc">
+                                                Phân cách bằng dấu phẩy — các cửa sổ khớp từ khóa sẽ bị ẩn title.
+                                            </div>
+                                        </div>
+                                        <input
+                                            className="st-input"
+                                            style={{ width: "100%" }}
+                                            disabled={!draft.windowTrackingEnabled}
+                                            value={draft.privateKeywords}
+                                            onChange={(e) => update("privateKeywords", e.target.value)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Log cửa sổ ra DevTools</div>
+                                            <div className="st-row-desc">In tên file .exe và site vào Console khi cần dò app mới.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.windowDebugLog}
+                                            disabled={!draft.windowTrackingEnabled}
+                                            onChange={(v) => update("windowDebugLog", v)}
+                                        />
+                                    </div>
+                                </div>
                             </>
                         )}
 
@@ -552,10 +1176,10 @@ export default function SettingsApp() {
                             <>
                                 <h1 className="st-page-title">Bộ nhớ</h1>
                                 <p className="st-page-sub">
-                                    Log ký ức gần đây (tạm lưu trình duyệt; sau này nối thẳng SQLite backend).
+                                    Log ký ức gần đây (tạm lưu trình duyệt; cấu trúc đã sẵn chỗ aliases để nối SQLite backend).
                                 </p>
 
-                                <div className="st-mem-add">
+                                <div className="st-mem-add" style={{ flexWrap: "wrap" }}>
                                     <select
                                         className="st-select"
                                         style={{ minWidth: 118 }}
@@ -572,12 +1196,20 @@ export default function SettingsApp() {
                                         onChange={(e) => setNewMemText(e.target.value)}
                                         onKeyDown={(e) => e.key === "Enter" && handleAddMemory()}
                                     />
+                                    <input
+                                        className="st-input"
+                                        style={{ minWidth: 165 }}
+                                        placeholder="Aliases (vd: Dũng, cậu)"
+                                        value={newMemAliases}
+                                        onChange={(e) => setNewMemAliases(e.target.value)}
+                                        onKeyDown={(e) => e.key === "Enter" && handleAddMemory()}
+                                    />
                                     <button type="button" className="st-btn primary" onClick={handleAddMemory}>
                                         Thêm
                                     </button>
                                 </div>
 
-                                <div className="st-mem-toolbar">
+                                <div className="st-mem-toolbar" style={{ flexWrap: "wrap" }}>
                                     {(
                                         [
                                             ["all", "Tất cả"],
@@ -597,11 +1229,20 @@ export default function SettingsApp() {
                                     ))}
                                     <input
                                         className="st-input"
-                                        style={{ marginLeft: "auto", width: 200 }}
-                                        placeholder="Tìm kiếm ký ức..."
+                                        style={{ marginLeft: "auto", width: 190 }}
+                                        placeholder="Tìm ký ức hoặc alias..."
                                         value={memQuery}
                                         onChange={(e) => setMemQuery(e.target.value)}
                                     />
+                                    {memories.length > 0 && (
+                                        <button
+                                            type="button"
+                                            className="st-btn danger"
+                                            onClick={handleClearAllMemories}
+                                        >
+                                            {confirmClearMem ? "Bấm lần nữa để xóa" : "Xóa hết"}
+                                        </button>
+                                    )}
                                 </div>
 
                                 <div className="st-card">
@@ -622,6 +1263,9 @@ export default function SettingsApp() {
                                                     <div className="st-row-desc">
                                                         {m.pinned ? "Đã ghim · " : ""}
                                                         {m.createdAt}
+                                                        {m.aliases && m.aliases.length > 0
+                                                            ? ` · Aliases: ${m.aliases.join(", ")}`
+                                                            : ""}
                                                     </div>
                                                 </div>
                                                 <div className="st-mem-actions">
