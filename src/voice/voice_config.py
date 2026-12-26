@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,16 +9,11 @@ from pathlib import Path
 VOICE_DIR = Path(__file__).parent
 PROJECT_ROOT = VOICE_DIR.parent.parent
 
-OMNIVOICE_ROOT = Path(r"D:\AI\Stheno\OmniVoice")
+VIENEU_ROOT = Path(r"C:\Users\M S I\VieNeu-TTS")
+VIENEU_PYTHON = VIENEU_ROOT / ".venv_tts" / "Scripts" / "python.exe"
 
-OMNIVOICE_PYTHON = (
-    OMNIVOICE_ROOT / ".venv" / "Scripts" / "python.exe"
-)
-
-CACHED_INFER_SCRIPT = VOICE_DIR / "cached_infer.py"
-
-VOICE_PROFILE = (
-    VOICE_DIR / "voice_profiles" / "stheno_voice.pt"
+VIENEU_MODEL_DIR = Path(
+    r"D:\VSCODE\Stheno-waifu\models\stheno_voice_v4_4\merged"
 )
 
 OUTPUT_DIR = Path(r"D:\AI\Stheno\VoiceOutput")
@@ -31,20 +25,14 @@ OUTPUT_DIR = Path(r"D:\AI\Stheno\VoiceOutput")
 
 @dataclass
 class VoiceGenerationConfig:
+    mode: str = "v3turbo"
+    voice_name: str = "Stheno_v4_4_all_centroid"
+    temperature: float = 0.55
+    default_language: str = "Vietnamese"
+
+    # Giữ lại để tương thích ngược nếu module khác còn đọc/ghi
     speed: float = 1.0
-    duration: float | None = None
-
-    inference_steps: int = 32
-    denoise: bool = True
-    guidance_scale: float = 2.0
-
-    preprocess_prompt: bool = True
-    postprocess_output: bool = True
-    default_language = "Vietnamese"
-
-    instruct: str = (
-        "female, young adult, high pitch"
-    )
+    instruct: str = ""
 
 
 # =========================================================
@@ -61,36 +49,29 @@ class VoicePlaybackConfig:
 class VoiceConfig:
     # Paths
     voice_dir: Path = Path(__file__).parent
-    omnivoice_root: Path = Path(r"D:\AI\Stheno\OmniVoice")
-    output_dir: Path = Path(r"D:\AI\Stheno\VoiceOutput")
+    vieneu_root: Path = VIENEU_ROOT
+    model_dir: Path = VIENEU_MODEL_DIR
+    output_dir: Path = OUTPUT_DIR
 
     # Model
-    model_name: str = "k2-fsa/OmniVoice"
+    mode: str = "v3turbo"
     device: str = "cuda:0"
+    voice_name: str = "Stheno_v4_4_all_centroid"
+    temperature: float = 0.55
 
-    # Generation
-    speed: float = 1.0
-    duration: float | None = None
-    inference_steps: int = 32
-    denoise: bool = True
-    guidance_scale: float = 2.0
-    preprocess_prompt: bool = True
-    postprocess_output: bool = True
-    instruct: str = "female, young adult, high pitch"
+    # Worker lifecycle
+    startup_timeout_s: int = 180
+    warmup_text: str = "Chào anh Dũng nha."
+    # Bật True để trả cache về driver sau mỗi câu (tiện đo VRAM thực tế)
+    empty_cache_each_request: bool = True
 
     @property
-    def omnivoice_python(self):
-        return self.omnivoice_root / ".venv" / "Scripts" / "python.exe"
+    def tts_python(self) -> Path:
+        return self.vieneu_root / ".venv_tts" / "Scripts" / "python.exe"
 
     @property
-    def cached_infer_script(self):
-        return self.voice_dir / "cached_infer.py"
-
-    @property
-    def voice_profile(self):
-        return self.voice_dir / "voice_profiles" / "stheno_voice.pt"
-
-
+    def voices_json(self) -> Path:
+        return self.model_dir / "voices_v3_turbo.json"
 
 
 # =========================================================
