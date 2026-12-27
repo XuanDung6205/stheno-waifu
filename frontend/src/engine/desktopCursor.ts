@@ -164,8 +164,10 @@ export async function attachDesktopCursor({
         // 1. Nhìn theo chuột toàn màn hình
         const faceX = width * faceAnchor.x;
         const faceY = height * faceAnchor.y;
-        const nx = Math.max(-1, Math.min(1, (x - faceX) / 550));
-        const ny = Math.max(-1, Math.min(1, -(y - faceY) / 400));
+        const horizontalReach = Math.max(1, width * 0.4);
+        const verticalReach = Math.max(1, height * 0.4);
+        const nx = Math.max(-1, Math.min(1, (x - faceX) / horizontalReach));
+        const ny = Math.max(-1, Math.min(1, -(y - faceY) / verticalReach));
         controller.setLookAt(nx, ny);
 
         // 2. Click-through

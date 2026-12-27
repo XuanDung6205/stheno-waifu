@@ -608,7 +608,7 @@ export function attachNaturalMotion(
 
         const targetAngleX =
             idleAngleX * (pointerActive ? 0.45 : 1) * gazeWeight +
-            lookX * 18 +
+            lookX * 28 +
             patAngleX +
             dragHeadX +
             dizzyAngleX +
@@ -617,7 +617,7 @@ export function attachNaturalMotion(
             curIdlePose.angleX;
         const targetAngleY =
             idleAngleY * (pointerActive ? 0.45 : 1) * gazeWeight +
-            lookY * 14 +
+            lookY * 22 +
             talkNod +
             patAngleY +
             dizzyAngleY +
@@ -626,7 +626,7 @@ export function attachNaturalMotion(
             curIdlePose.angleY;
         const targetAngleZ =
             idleAngleZ * gazeWeight +
-            lookX * -4.5 +
+            lookX * -7 +
             patAngleZ +
             dragHeadZ +
             dizzyAngleZ +
@@ -636,24 +636,24 @@ export function attachNaturalMotion(
 
         const targetBodyX =
             idleBodyX +
-            lookX * 5.5 +
+            lookX * 14 +
             patBodyLean * 6 * patAmount +
             dragSpringPos * 6 +
             awayDir * 5 * poutNorm +
             curIdlePose.bodyX;
-        const targetBodyY = idleBodyY + lookY * 2.0 + curIdlePose.bodyY;
+        const targetBodyY = idleBodyY + lookY * 5.5 + curIdlePose.bodyY;
         const targetBodyZ =
             idleBodyZ +
-            lookX * -2.2 +
+            lookX * -5.5 +
             patBodyLean * 7 * patAmount +
             dragSpringPos * 8 +
             Math.sin(dizzyPhase * 3.1) * 7 * dizzyNorm +
             awayDir * 6 * poutNorm +
             curIdlePose.bodyZ;
 
-        const baseEyeX = pointerActive ? lookX * 0.9 : saccadeTargetX - idleAngleX * 0.015;
+        const baseEyeX = pointerActive ? lookX * 1.15 : saccadeTargetX - idleAngleX * 0.015;
         const baseEyeY = lerp(
-            pointerActive ? lookY * 0.8 : saccadeTargetY - idleAngleY * 0.012,
+            pointerActive ? lookY * 1.05 : saccadeTargetY - idleAngleY * 0.012,
             0.28,
             patAmount * 0.7
         );
