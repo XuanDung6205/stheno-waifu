@@ -5,6 +5,9 @@ from src.voice.voice_controller import SthenoVoice
 from src.voice.STT.microphone import MicrophoneSTT
 from src.voice.STT.Vietnote.vietnote_engine import VietNoteEngine
 
+ENABLE_NER = False  # Set to False to skip the ~500 MB NER model.
+
+
 def display_memories(memories: list[dict]):
     print("\n========== EXTRACTED MEMORIES ==========")
 
@@ -34,16 +37,12 @@ def main():
     omni_voice = None
     if not args.text_only:
         stt_engine = VietNoteEngine()
-        stt_engine.initialize()
         microphone = MicrophoneSTT(stt_engine)
 
     conversation = Conversation(
-        max_history_turns=10
+        max_history_turns=10,
+        enable_ner=ENABLE_NER,
     )
-
-    if not args.text_only:
-        omni_voice = SthenoVoice()
-        omni_voice.initialize()
 
     print("==============================")
     print("       STHENO CHAT")
@@ -99,8 +98,12 @@ def main():
 
                 
 
-                if omni_voice is not None:
+                if not args.text_only:
                     try:
+                        if omni_voice is None:
+                            voice = SthenoVoice()
+                            voice.initialize()
+                            omni_voice = voice
                         omni_voice.speak(response["content"])
                     except Exception as error:
                         print(f"\n[VOICE ERROR] {error}")
@@ -115,6 +118,9 @@ def main():
 
     except KeyboardInterrupt:
         print("\n\nStheno: Hẹn gặp lại anh nhé!")
+    finally:
+        if omni_voice is not None:
+            omni_voice.shutdown()
 
 
 if __name__ == "__main__":
