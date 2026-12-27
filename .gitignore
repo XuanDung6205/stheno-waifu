@@ -12,3 +12,4 @@ frontend/dist/
 frontend/src-tauri/target/
 frontend/public/avatars
 texture_00_8k.bak.png
+llama-cpp

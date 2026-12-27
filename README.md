@@ -5,6 +5,13 @@ python -m src.interface.cli
 python -m src.interface.cli --text-only
 .\.venv313\Scripts\python.exe -m src.interface.cli 
 
+Model voice được nạp khi cần: VietNote khởi tạo khi nhấn Enter ở dòng trống để
+nhập giọng nói; VieNeu khởi tạo trước khi phát câu trả lời đầu tiên.
+
+Để tắt/bật NER (tiết kiệm khoảng 500 MB), sửa một dòng trong
+`src/interface/cli.py`: đổi `ENABLE_NER = True` thành `ENABLE_NER = False`;
+đổi lại thành `True` để bật NER.
+
 # v1 
 ollama create stheno-qwen:latest -f Modelfile.qwen35
 
@@ -13,6 +20,9 @@ ollama create stheno-qwen:test -f ModelfileCopy.qwen35
 
 # phiên bản thử nghiệm
 ollama create stheno-waifu-4b -f Modelfile.qwen35Cute.4b
+reecdev/qwen3.5-lowvram:9b
+stheno-v2-q6:latest: con này 4b
+qwen3.5:9b-text-q4
 
 thử nghiệm trên RTX 4060 8GB VRAM
 
