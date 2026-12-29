@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Application, Ticker, extensions } from "pixi.js";
 import { Live2DModel, Live2DPlugin } from "untitled-pixi-live2d-engine/cubism";
 import {
@@ -13,7 +13,7 @@ import {
 } from "./engine/dragInertia";
 import { useSpeechQueue } from "./hooks/useSpeechQueue";
 import { SpeechBubble } from "./components/SpeechBubble";
-import { listen } from "@tauri-apps/api/event";
+import { listen, emit } from "@tauri-apps/api/event";
 import {
   DEFAULT_SETTINGS,
   loadStoredSettings,
@@ -39,15 +39,21 @@ import {
   type VisualizerMode,
 } from "./engine/audioVisualizer";
 import { startPinBarsAboveTaskbar } from "./engine/pinBarsAboveTaskbar";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import { PhysicalPosition } from "@tauri-apps/api/dpi";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import {
+  QUICK_MENU_EST_H,
+  QUICK_MENU_EVENTS,
+  QUICK_MENU_LABEL,
+  QUICK_MENU_WIN_W,
+  splitTranscriptWords,
+  type QuickMenuAction,
+  type QuickMenuSnapshot,
+} from "./types/quickMenu";
 import { TTSLipSyncPlayer } from "./engine/ttsLipSyncPlayer";
 import { createBargeInDetector } from "./engine/bargeInDetector";
 
-interface QuickMenuState {
-  open: boolean;
-  x: number;
-  y: number;
-}
 
 interface SttCapture {
   stream: MediaStream;
@@ -69,10 +75,6 @@ const RANDOM_ENTRANCE_MODES = [
   "slide-left",
   "slide-right",
 ] as const;
-
-function splitTranscriptWords(text: string): string[] {
-  return text.trim().split(/\s+/).filter(Boolean);
-}
 
 
 function resolveEntranceMode(mode: EntranceSettingMode): EntranceMode {
@@ -167,15 +169,6 @@ export default function App() {
   const bargeInDetectorRef =
     useRef<ReturnType<typeof createBargeInDetector> | null>(null);
 
-  const MENU_W = 270;
-  const MENU_H = 360;
-
-  const [quickMenu, setQuickMenu] = useState<QuickMenuState>({
-    open: false,
-    x: 0,
-    y: 0,
-  });
-  const [chatDraft, setChatDraft] = useState("");
   const [micStatus, setMicStatus] = useState<
     "off" | "waiting" | "active" | "error"
   >(settings.bargeInEnabled ? "waiting" : "off");
@@ -184,14 +177,20 @@ export default function App() {
   const [sttStatus, setSttStatus] = useState<
     "idle" | "listening" | "processing" | "error"
   >("idle");
+  const sttStatusRef = useRef(sttStatus);
+  sttStatusRef.current = sttStatus;
   const [sttTranscript, setSttTranscript] = useState("");
   const [sttError, setSttError] = useState("");
+  const sttErrorRef = useRef(sttError);
+  sttErrorRef.current = sttError;
   const sttTranscriptRef = useRef("");
   const suppressedSttWordCountRef = useRef(0);
   const discardNextSttFinalRef = useRef(false);
   const restartSttAfterFinalRef = useRef(false);
   const sttSessionActiveRef = useRef(false);
-  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const quickMenuReadyRef = useRef(false);
+  const pendingSttFinalsRef = useRef<string[]>([]);
+  const emitSttFinalRef = useRef<((text: string) => void) | null>(null);
 
   const sendChatRef = useRef<((text: string) => Promise<void>) | null>(null);
   const userActivatedMicRef = useRef(false);
@@ -230,6 +229,28 @@ export default function App() {
     settings.visualizerSpeakColorStart,
     settings.visualizerSpeakColorEnd,
     speech.isSpeaking,
+  ]);
+
+  useEffect(() => {
+    if (!settings.headpatEnabled) {
+      controllerRef.current?.setHeadpat(false, 0);
+      vfxRef.current?.setHeadpatActive(false);
+    }
+    if (!settings.dizzyEnabled) {
+      controllerRef.current?.clearDizzy();
+      if (dizzySpeechTimerRef.current !== null) {
+        window.clearTimeout(dizzySpeechTimerRef.current);
+        dizzySpeechTimerRef.current = null;
+      }
+    }
+    if (!settings.pokeEnabled || !settings.runawayEnabled) {
+      runawayRef.current?.cancel();
+    }
+  }, [
+    settings.headpatEnabled,
+    settings.dizzyEnabled,
+    settings.pokeEnabled,
+    settings.runawayEnabled,
   ]);
 
   // 2) Ghim bars trên thanh taskbar (tự tắt và trả về 44px khi bỏ chọn hoặc đổi sang halo)
@@ -605,6 +626,7 @@ export default function App() {
               yMax: (0.55 * height + (0.28 - 0.55) * height * zoomScale + zoomOffsetY) / height,
             };
           },
+          isEnabled: () => settingsRef.current.headpatEnabled,
           onPatStart: () => {
             if (speechRef.current.isSpeaking) return;
             const line =
@@ -624,12 +646,14 @@ export default function App() {
       try {
         const drag = createDragInertia({
           controller: motionController,
+          isDizzyEnabled: () => settingsRef.current.dizzyEnabled,
           onDizzyStart: () => {
             if (dizzySpeechTimerRef.current !== null) {
               window.clearTimeout(dizzySpeechTimerRef.current);
             }
             dizzySpeechTimerRef.current = window.setTimeout(() => {
               dizzySpeechTimerRef.current = null;
+              if (!settingsRef.current.dizzyEnabled) return;
               if (speechRef.current.isSpeaking) return;
               const line =
                 DIZZY_LINES[Math.floor(Math.random() * DIZZY_LINES.length)];
@@ -647,6 +671,9 @@ export default function App() {
           controller: motionController,
           runaway: runaway ?? undefined,
           isPouting: () => angryActiveRef.current,
+          isRunawayEnabled: () =>
+            settingsRef.current.pokeEnabled &&
+            settingsRef.current.runawayEnabled,
           onPoke: ({ escalated }) => {
             const now = performance.now();
             if (speechRef.current.isSpeaking) return;
@@ -855,9 +882,7 @@ export default function App() {
               String(msg.text ?? "")
             ).slice(suppressedSttWordCountRef.current).join(" ");
             if (recognized) {
-              setChatDraft((draft) =>
-                [draft.trim(), recognized].filter(Boolean).join(" ")
-              );
+              emitSttFinalRef.current?.(recognized);
             }
             suppressedSttWordCountRef.current = 0;
             sttTranscriptRef.current = "";
@@ -883,9 +908,7 @@ export default function App() {
           }
           const partial = sttTranscriptRef.current.trim();
           if (partial) {
-            setChatDraft((draft) =>
-              [draft.trim(), partial].filter(Boolean).join(" ")
-            );
+            emitSttFinalRef.current?.(partial);
           }
           suppressedSttWordCountRef.current = 0;
           sttTranscriptRef.current = "";
@@ -1171,105 +1194,180 @@ export default function App() {
   }, [settings.bargeInEnabled, micStatus]);
 
   useEffect(() => {
-    if (!quickMenu.open) return;
-    const close = () => {
-      setQuickMenu((m) => (m.open ? { ...m, open: false } : m));
+    let cancelled = false;
+    let unlistenReady: (() => void) | null = null;
+    let unlistenAction: (() => void) | null = null;
+
+    const pushState = () => {
+      const payload: QuickMenuSnapshot = {
+        micStatus: micStatusRef.current,
+        isSpeaking: speechRef.current.isSpeaking,
+        sttStatus: sttStatusRef.current,
+        sttPartial: sttTranscriptRef.current,
+        sttError: sttErrorRef.current,
+      };
+      void emit(QUICK_MENU_EVENTS.state, payload);
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+
+    emitSttFinalRef.current = (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      if (quickMenuReadyRef.current) {
+        void emit(QUICK_MENU_EVENTS.sttFinal, { text: clean });
+      } else {
+        pendingSttFinalsRef.current.push(clean);
+      }
     };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("blur", close);
+
+    void listen(QUICK_MENU_EVENTS.ready, () => {
+      quickMenuReadyRef.current = true;
+      pushState();
+      if (pendingSttFinalsRef.current.length > 0) {
+        const queued = pendingSttFinalsRef.current.splice(0);
+        for (const text of queued) {
+          void emit(QUICK_MENU_EVENTS.sttFinal, { text });
+        }
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenReady = fn;
+    });
+
+    void listen<QuickMenuAction>(QUICK_MENU_EVENTS.action, (event) => {
+      const action = event.payload;
+      if (action.type === "toggle_mic") {
+        const detector = bargeInDetectorRef.current;
+        const currentMic = micStatusRef.current;
+        if (
+          settingsRef.current.bargeInEnabled &&
+          (currentMic === "waiting" || currentMic === "error") &&
+          detector
+        ) {
+          userActivatedMicRef.current = true;
+          void detector
+            .start()
+            .then(() => {
+              setMicStatus("active");
+              console.info("[Stheno] Barge-in microphone is active.");
+            })
+            .catch((error) => {
+              setMicStatus("error");
+              console.warn(
+                "[Stheno] Could not start barge-in microphone:",
+                error
+              );
+            });
+          return;
+        }
+        const next = !settingsRef.current.bargeInEnabled;
+        if (next) userActivatedMicRef.current = true;
+        setSettings((prev) => ({ ...prev, bargeInEnabled: next }));
+      } else if (action.type === "stop_speaking") {
+        bargeInActionRef.current?.();
+      } else if (action.type === "suppress_partial") {
+        suppressedSttWordCountRef.current += action.count;
+        sttTranscriptRef.current = "";
+        setSttTranscript("");
+      } else if (action.type === "send_chat") {
+        const text = action.text.trim();
+        if (!text) return;
+        const sttPending =
+          sttStatusRef.current === "listening" ||
+          sttStatusRef.current === "processing";
+        const restartStt =
+          settingsRef.current.bargeInEnabled &&
+          micStatusRef.current === "active";
+        if (sttSessionActiveRef.current) {
+          discardNextSttFinalRef.current = true;
+          restartSttAfterFinalRef.current = restartStt;
+          sttControlsRef.current?.stop();
+        } else if (sttPending) {
+          sttControlsRef.current?.stop();
+        }
+        void sendChatRef.current?.(text);
+        sttTranscriptRef.current = "";
+        setSttTranscript("");
+        suppressedSttWordCountRef.current = 0;
+        if (restartStt && !sttSessionActiveRef.current) {
+          void sttControlsRef.current?.start();
+        }
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenAction = fn;
+    });
+
     return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("blur", close);
+      cancelled = true;
+      emitSttFinalRef.current = null;
+      quickMenuReadyRef.current = false;
+      unlistenReady?.();
+      unlistenAction?.();
     };
-  }, [quickMenu.open]);
+  }, []);
+
+  useEffect(() => {
+    if (!quickMenuReadyRef.current) return;
+    const payload: QuickMenuSnapshot = {
+      micStatus,
+      isSpeaking: speech.isSpeaking,
+      sttStatus,
+      sttPartial: sttTranscript,
+      sttError,
+    };
+    void emit(QUICK_MENU_EVENTS.state, payload);
+  }, [micStatus, speech.isSpeaking, sttStatus, sttTranscript, sttError]);
 
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const x = Math.min(e.clientX, window.innerWidth - MENU_W - 12);
-    const y = Math.min(e.clientY, window.innerHeight - MENU_H - 12);
-    setQuickMenu({ open: true, x: Math.max(12, x), y: Math.max(12, y) });
+    const { clientX, clientY } = e;
+    void (async () => {
+      try {
+        const popup = await WebviewWindow.getByLabel(QUICK_MENU_LABEL);
+        if (!popup) {
+          console.warn("[Stheno] Chưa khai báo window:", QUICK_MENU_LABEL);
+          return;
+        }
+        const mainWin = getCurrentWindow();
+        const [innerPos, scale, monitor] = await Promise.all([
+          mainWin.innerPosition(),
+          mainWin.scaleFactor(),
+          currentMonitor(),
+        ]);
+
+        let x = Math.round(innerPos.x + clientX * scale);
+        let y = Math.round(innerPos.y + clientY * scale);
+
+        if (monitor) {
+          const pad = Math.round(8 * scale);
+          const popupW = Math.round(QUICK_MENU_WIN_W * scale);
+          const popupH = Math.round(QUICK_MENU_EST_H * scale);
+          const minX = monitor.position.x + pad;
+          const minY = monitor.position.y + pad;
+          const maxX = monitor.position.x + monitor.size.width - popupW - pad;
+          const maxY = monitor.position.y + monitor.size.height - popupH - pad;
+          x = Math.max(minX, Math.min(x, Math.max(minX, maxX)));
+          y = Math.max(minY, Math.min(y, Math.max(minY, maxY)));
+        }
+
+        await popup.setPosition(new PhysicalPosition(x, y));
+        await popup.show();
+        await popup.setFocus();
+        await emit(QUICK_MENU_EVENTS.opened);
+      } catch (err) {
+        console.warn("[Stheno] Không mở được cửa sổ quick-menu:", err);
+      }
+    })();
   };
-
-  const handleToggleMic = () => {
-    const detector = bargeInDetectorRef.current;
-    if (
-      settingsRef.current.bargeInEnabled &&
-      (micStatus === "waiting" || micStatus === "error") &&
-      detector
-    ) {
-      userActivatedMicRef.current = true;
-      void detector
-        .start()
-        .then(() => {
-          setMicStatus("active");
-          console.info("[Stheno] Barge-in microphone is active.");
-        })
-        .catch((error) => {
-          setMicStatus("error");
-          console.warn("[Stheno] Could not start barge-in microphone:", error);
-        });
-      return;
-    }
-
-    const next = !settingsRef.current.bargeInEnabled;
-    if (next) userActivatedMicRef.current = true;
-    setSettings((prev) => ({ ...prev, bargeInEnabled: next }));
-  };
-
-  const chatDraftWithTranscript = sttTranscript
-    ? `${chatDraft}${chatDraft && !/\s$/.test(chatDraft) ? " " : ""}${sttTranscript}`
-    : chatDraft;
-
-  const sendQuickChat = () => {
-    const text = chatDraftWithTranscript.trim();
-    if (!text) return;
-    const sttPending =
-      sttStatus === "listening" || sttStatus === "processing";
-    const restartStt =
-      settingsRef.current.bargeInEnabled && micStatusRef.current === "active";
-    if (sttSessionActiveRef.current) {
-      discardNextSttFinalRef.current = true;
-      restartSttAfterFinalRef.current = restartStt;
-      sttControlsRef.current?.stop();
-    } else if (sttPending) {
-      sttControlsRef.current?.stop();
-    }
-    void sendChatRef.current?.(text);
-    setChatDraft("");
-    setSttTranscript("");
-    sttTranscriptRef.current = "";
-    suppressedSttWordCountRef.current = 0;
-    setQuickMenu((m) => ({ ...m, open: false }));
-    if (restartStt && !sttSessionActiveRef.current) {
-      void sttControlsRef.current?.start();
-    }
-  };
-
-  const handleQuickSend = (e: React.FormEvent) => {
-    e.preventDefault();
-    sendQuickChat();
-  };
-
-  useLayoutEffect(() => {
-    const input = chatInputRef.current;
-    if (!input) return;
-    const maxHeight = 220;
-    input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
-    input.style.overflowY = input.scrollHeight > maxHeight ? "auto" : "hidden";
-  }, [chatDraftWithTranscript, quickMenu.open]);
 
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, [data-no-drag]")) return;
     e.preventDefault();
     runawayRef.current?.cancel();
-    pokeHandleRef.current?.handlePointerDown(e);
+    if (settingsRef.current.pokeEnabled) {
+      pokeHandleRef.current?.handlePointerDown(e);
+    }
     dragHandleRef.current?.beginDrag(e);
   };
 
@@ -1376,7 +1474,10 @@ export default function App() {
       <div
         ref={vfxElRef}
         className="stheno-vfx-layer"
-        style={{ zIndex: 10 }}
+        style={{
+          zIndex: 10,
+          visibility: settings.vfxEnabled ? "visible" : "hidden",
+        }}
         aria-hidden="true"
       >
         <div
@@ -1424,201 +1525,7 @@ export default function App() {
           {speech.isSpeaking ? "Ngắt lời" : "Thử nói"}
         </button>
       </div>
-      {quickMenu.open && (
-        <div
-          data-hit-target
-          data-no-drag
-          onPointerDown={(e) => e.stopPropagation()}
-          onContextMenu={(e) => e.preventDefault()}
-          style={{
-            position: "fixed",
-            left: quickMenu.x,
-            top: quickMenu.y,
-            width: MENU_W,
-            zIndex: 40,
-            borderRadius: 12,
-            padding: 12,
-            background: "rgba(18, 22, 32, 0.92)",
-            border: "1px solid rgba(255, 255, 255, 0.18)",
-            backdropFilter: "blur(10px)",
-            boxShadow: "0 12px 32px rgba(0, 0, 0, 0.45)",
-            color: "#f4f6fb",
-            fontSize: 12,
-            boxSizing: "border-box",
-          }}
-        >
-          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-            <button
-              type="button"
-              onClick={handleToggleMic}
-              style={{
-                ...pillBtnStyle,
-                flex: 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                borderRadius: 8,
-                padding: "6px 8px",
-              }}
-            >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: "50%",
-                  background:
-                    micStatus === "active"
-                      ? "#34d399"
-                      : micStatus === "waiting"
-                        ? "#fbbf24"
-                        : micStatus === "error"
-                          ? "#f87171"
-                          : "#94a3b8",
-                }}
-              />
-              {micStatus === "active"
-                ? "Mic: Bật"
-                : micStatus === "waiting"
-                  ? "Mic: Chờ chạm"
-                  : micStatus === "error"
-                    ? "Mic: Lỗi"
-                    : "Mic: Tắt"}
-            </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                bargeInActionRef.current?.();
-                setQuickMenu((m) => ({ ...m, open: false }));
-              }}
-              style={{
-                ...pillBtnStyle,
-                borderRadius: 8,
-                padding: "6px 10px",
-                opacity: speech.isSpeaking ? 1 : 0.65,
-              }}
-            >
-              Dừng nói
-            </button>
-          </div>
-
-          <form
-            onSubmit={handleQuickSend}
-            style={{ display: "flex", alignItems: "flex-end", gap: 6 }}
-          >
-            <textarea
-              ref={chatInputRef}
-              autoFocus
-              rows={1}
-              value={chatDraftWithTranscript}
-              onKeyDown={(e) => {
-                if (
-                  e.key !== "Enter" ||
-                  e.shiftKey ||
-                  e.nativeEvent.isComposing
-                ) {
-                  return;
-                }
-                e.preventDefault();
-                sendQuickChat();
-              }}
-              onChange={(e) => {
-                const nextValue = e.currentTarget.value;
-                const partialWords = splitTranscriptWords(
-                  sttTranscriptRef.current
-                ).length;
-                if (partialWords > 0) {
-                  suppressedSttWordCountRef.current += partialWords;
-                  sttTranscriptRef.current = "";
-                  setSttTranscript("");
-                }
-                setChatDraft(nextValue);
-              }}
-              placeholder="Nhắn Stheno..."
-              style={{
-                flex: 1,
-                minWidth: 0,
-                minHeight: 34,
-                maxHeight: 220,
-                padding: "7px 10px",
-                borderRadius: 8,
-                border: "1px solid rgba(255, 255, 255, 0.16)",
-                background: "rgba(0, 0, 0, 0.35)",
-                color: "#f4f6fb",
-                fontSize: 13,
-                lineHeight: 1.4,
-                fontFamily: "inherit",
-                outline: "none",
-                resize: "none",
-                overflowY: "hidden",
-              }}
-            />
-            <button
-              type="submit"
-              disabled={!chatDraftWithTranscript.trim()}
-              style={{
-                border: "none",
-                borderRadius: 8,
-                padding: "7px 12px",
-                background: chatDraftWithTranscript.trim()
-                  ? "#6366f1"
-                  : "rgba(99, 102, 241, 0.45)",
-                color: "#fff",
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: chatDraftWithTranscript.trim()
-                  ? "pointer"
-                  : "not-allowed",
-              }}
-            >
-              Gửi
-            </button>
-          </form>
-
-          {sttError && (
-            <div
-              style={{
-                marginTop: 6,
-                color: "#fca5a5",
-                fontSize: 11,
-                lineHeight: 1.4,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {sttError}
-            </div>
-          )}
-
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "flex-end",
-              marginTop: 8,
-              paddingTop: 6,
-              borderTop: "1px solid rgba(255, 255, 255, 0.1)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setQuickMenu((m) => ({ ...m, open: false }));
-              }}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "rgba(244, 246, 251, 0.7)",
-                fontSize: 11,
-                cursor: "pointer",
-                padding: 0,
-              }}
-            >
-              Đóng (Esc)
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

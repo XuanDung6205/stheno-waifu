@@ -23,6 +23,8 @@ export interface PokeDetectorOptions {
     windowMs?: number;
     /** Chốt đang dỗi hay không để click tiếp khi còn dỗi sẽ gia hạn & nảy 💢 */
     isPouting?: () => boolean;
+    /** Cho phép dùng cú chọt khi đang dỗi để kích hoạt runaway */
+    isRunawayEnabled?: () => boolean;
     runaway?: RunawayControllerHandle;
     onPoke?: (info: PokeInfo) => void;
 }
@@ -35,6 +37,7 @@ export function createPokeDetector({
     angryThreshold = 3,
     windowMs = 2400,
     isPouting,
+    isRunawayEnabled = () => true,
     runaway,
     onPoke,
 }: PokeDetectorOptions): PokeDetectorHandle {
@@ -103,7 +106,9 @@ export function createPokeDetector({
         const escalated = wasAlreadyPouting || pokeTimes.length >= angryThreshold;
 
         controller.triggerPoke(side, escalated);
-        if (wasAlreadyPouting) runaway?.notifyPokeWhilePouting(side);
+        if (wasAlreadyPouting && isRunawayEnabled()) {
+            runaway?.notifyPokeWhilePouting(side);
+        }
         onPoke?.({
             count: pokeTimes.length,
             escalated,

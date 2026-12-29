@@ -200,6 +200,7 @@ async def ws_stheno(ws: WebSocket):
                 return
 
             content = str(response.get("content", "")).strip()
+            print(f"[Stheno #{turn_id}]: {content}", flush=True)
             memories = response.get("memories", [])
 
             if memories:

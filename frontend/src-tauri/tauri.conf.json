@@ -34,6 +34,20 @@
         "decorations": false,
         "transparent": false,
         "visible": false
+      },
+      {
+        "label": "quick-menu",
+        "title": "Stheno Quick Menu",
+        "url": "quick-menu.html",
+        "width": 290,
+        "height": 170,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "visible": false
       }
     ],
     "security": {

@@ -21,6 +21,7 @@ interface DragInertiaOptions {
     dizzyThreshold?: number;
     /** Thời gian chờ giữa 2 lần phát câu thoại chóng mặt (ms) */
     replyCooldownMs?: number;
+    isDizzyEnabled?: () => boolean;
     onDizzyStart?: () => void;
 }
 
@@ -34,6 +35,7 @@ export function createDragInertia({
     controller,
     dizzyThreshold = 2.3,
     replyCooldownMs = 4500,
+    isDizzyEnabled = () => true,
     onDizzyStart,
 }: DragInertiaOptions): DragInertiaHandle {
     const win = getCurrentWindow();
@@ -234,7 +236,8 @@ export function createDragInertia({
         invalidateCursorIgnore();
 
         const dropSpeed = Math.hypot(lastVx, lastVy);
-        const shouldDizzy = shakeEnergy >= dizzyThreshold;
+        const shouldDizzy =
+            shakeEnergy >= dizzyThreshold && isDizzyEnabled();
 
         controller.notifyDragStop(dropSpeed);
 

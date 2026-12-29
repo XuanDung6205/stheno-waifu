@@ -87,6 +87,7 @@ fn toggle_overlay(app: &tauri::AppHandle) {
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let settings_item = MenuItem::with_id(app, "open_settings", "Mở Cài đặt...", true, None::<&str>)?;
+    let open_chat_i = MenuItem::with_id(app, "open_chat", "Mở Chat...", true, None::<&str>)?;
     let overlay_item = MenuItem::with_id(app, "toggle_overlay", "Hiện / Ẩn Stheno", true, None::<&str>)?;
     let idle_item = MenuItem::with_id(app, "toggle_idle", "Bật / Tắt Idle", true, None::<&str>)?;
     let blink_item = MenuItem::with_id(app, "test_blink", "Chớp mắt thử", true, None::<&str>)?;
@@ -102,6 +103,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             &blink_item,
             &talk_item,
             &quit_item,
+            &open_chat_i,
         ],
     )?;
 
@@ -110,6 +112,13 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open_settings" => open_settings(app),
+            "open_chat" => {
+                if let Some(win) = app.get_webview_window("quick-menu") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                    let _ = app.emit("quick-menu:opened", ());
+                }
+            }
             "toggle_overlay" => toggle_overlay(app),
             "toggle_idle" | "test_blink" | "test_talk" => {
                 if let Some(main_win) = app.get_webview_window("main") {

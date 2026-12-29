@@ -34,6 +34,7 @@ interface HeadpatDetectorOptions {
     debug?: boolean;
     onPatStart?: () => void;
     onPatEnd?: () => void;
+    isEnabled?: () => boolean;
 }
 
 const DEFAULT_HEAD_ZONE: HeadZone = {
@@ -96,6 +97,7 @@ export async function attachHeadpatDetector({
     debug = false,
     onPatStart,
     onPatEnd,
+    isEnabled = () => true,
 }: HeadpatDetectorOptions): Promise<() => void> {
     const gl =
         (canvas.getContext("webgl2") as WebGL2RenderingContext | null) ??
@@ -214,6 +216,10 @@ export async function attachHeadpatDetector({
 
     const unlisten = await listen<CursorPayload>("cursor-global", (event) => {
         if (disposed) return;
+        if (!isEnabled()) {
+            stopPatting();
+            return;
+        }
         if (isDesktopDragging()) return;
 
         const { x, y, width, height, inside } = event.payload;
