@@ -45,6 +45,29 @@ def _get_llm_settings(settings: dict | None = None) -> dict:
     )
 
 
+def _build_sampling_params(section_cfg: dict, max_tokens_key: str) -> dict:
+    sampling_keys = (
+        "temperature",
+        "top_p",
+        "min_p",
+        "repeat_penalty",
+        "repeat_last_n",
+        "presence_penalty",
+    )
+    params = {}
+    for key in sampling_keys:
+        if key not in section_cfg:
+            raise KeyError(f"Missing required LLM sampling config key: {key}")
+        params[key] = section_cfg[key]
+
+    if max_tokens_key not in section_cfg:
+        raise KeyError(
+            f"Missing required LLM sampling config key: {max_tokens_key}"
+        )
+    params["max_tokens"] = section_cfg[max_tokens_key]
+    return params
+
+
 def _get_api_base(llm_cfg: dict) -> str:
     base_url = llm_cfg["base_url"].rstrip("/")
     if not base_url.endswith("/v1"):
@@ -211,11 +234,11 @@ def chat(
 
     messages.append({"role": "user", "content": user_content})
 
+    sampling_params = _build_sampling_params(chat_cfg, "max_tokens")
     payload = {
         "model": model_name,
         "messages": messages,
-        "temperature": chat_cfg.get("temperature", 0.7),
-        "max_tokens": chat_cfg.get("max_tokens", 160),
+        **sampling_params,
         "stream": False,
         "chat_template_kwargs": {"enable_thinking": False},
     }
@@ -223,6 +246,7 @@ def chat(
     print("\n========== PAYLOAD DEBUG ==========")
     print("Model:", payload["model"])
     print("Message count:", len(payload["messages"]))
+    print("Sampling params:", sampling_params)
     for i, msg in enumerate(payload["messages"]):
         print(i, repr(msg.get("role")), repr(msg.get("content", "")[:50]))
     print("===================================")
@@ -288,7 +312,8 @@ def extract_memories(user_message: str, history: list[dict] | None = None) -> di
         return {"memories": []}
 
     llm_cfg = _get_llm_settings()
-    model_name = llm_cfg["memory"]["model"]
+    memory_cfg = llm_cfg["memory"]
+    model_name = memory_cfg["model"]
 
     prompt_path = ROOT_DIR / "prompts" / "memory_extractor.txt"
     system_prompt = prompt_path.read_text(encoding="utf-8")
@@ -315,8 +340,7 @@ def extract_memories(user_message: str, history: list[dict] | None = None) -> di
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt.strip()},
         ],
-        "temperature": 0,
-        "max_tokens": 512,
+        **_build_sampling_params(memory_cfg, "extractor_max_tokens"),
         "response_format": {"type": "json_object"},
         "stream": False,
         "chat_template_kwargs": {"enable_thinking": False},
@@ -417,7 +441,8 @@ def select_relevant_memory_ids(
         return []
 
     llm_cfg = _get_llm_settings()
-    model_name = llm_cfg["memory"]["model"]
+    memory_cfg = llm_cfg["memory"]
+    model_name = memory_cfg["model"]
 
     prompt_path = ROOT_DIR / "prompts" / "memory_retriever.txt"
     system_prompt = prompt_path.read_text(encoding="utf-8")
@@ -454,8 +479,7 @@ def select_relevant_memory_ids(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(user_data, ensure_ascii=False)},
         ],
-        "temperature": 0,
-        "max_tokens": 64,
+        **_build_sampling_params(memory_cfg, "reranker_max_tokens"),
         "response_format": {"type": "json_object"},
         "stream": False,
         "chat_template_kwargs": {"enable_thinking": False},

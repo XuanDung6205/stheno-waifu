@@ -1,6 +1,7 @@
 import argparse
 
 from src.core.conversation import Conversation
+from scripts.hardware_monitor import start_hardware_monitor
 from src.voice.voice_controller import SthenoVoice
 from src.voice.STT.microphone import MicrophoneSTT
 from src.voice.STT.Vietnote.vietnote_engine import VietNoteEngine
@@ -43,6 +44,9 @@ def main():
         max_history_turns=10,
         enable_ner=ENABLE_NER,
     )
+    stop_hardware_monitor = None
+    # Comment this line to disable terminal hardware statistics.
+    # stop_hardware_monitor = start_hardware_monitor(ner_enabled=ENABLE_NER)
 
     print("==============================")
     print("       STHENO CHAT")
@@ -119,8 +123,12 @@ def main():
     except KeyboardInterrupt:
         print("\n\nStheno: Hẹn gặp lại anh nhé!")
     finally:
-        if omni_voice is not None:
-            omni_voice.shutdown()
+        try:
+            if omni_voice is not None:
+                omni_voice.shutdown()
+        finally:
+            if stop_hardware_monitor is not None:
+                stop_hardware_monitor()
 
 
 if __name__ == "__main__":

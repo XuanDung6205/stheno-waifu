@@ -2,7 +2,7 @@
 title Stheno llama-server
 
 set "LLAMA_EXE=D:\VSCODE\Stheno-waifu\llama-cpp\llama-server.exe"
-set "MODEL_PATH=D:\VSCODE\Stheno-waifu\models\stheno-qwen35-4b-Q6_K.gguf"
+set "MODEL_PATH=D:\VSCODE\Stheno-waifu\models\stheno-qwen35-9b-v3-ep2-IQ4_XS.gguf"
 
 "%LLAMA_EXE%" ^
   -m "%MODEL_PATH%" ^
@@ -16,8 +16,10 @@ set "MODEL_PATH=D:\VSCODE\Stheno-waifu\models\stheno-qwen35-4b-Q6_K.gguf"
   -fa on ^
   -ctk q8_0 ^
   -ctv q8_0 ^
-  --cache-ram 512 ^
+  --load-mode none ^
+  --cache-ram 0 ^
   --jinja ^
+  --reasoning off ^
   --reasoning-budget 0 ^
   --reasoning-format deepseek
 

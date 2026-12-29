@@ -12,6 +12,12 @@ nhập giọng nói; VieNeu khởi tạo trước khi phát câu trả lời đ�
 `src/interface/cli.py`: đổi `ENABLE_NER = True` thành `ENABLE_NER = False`;
 đổi lại thành `True` để bật NER.
 
+CLI mặc định in thống kê phần cứng mỗi 10 giây (CPU, RAM, tiến trình, GPU/VRAM
+và dung lượng file model). Để tắt, comment dòng `start_hardware_monitor(...)`
+trong `src/interface/cli.py`. RAM được đo chính xác theo tiến trình; RAM CPU
+riêng cho từng model không thể tách đáng tin cậy, còn VRAM theo tiến trình phụ
+thuộc dữ liệu driver NVIDIA (`nvidia-smi`).
+
 # v1 
 ollama create stheno-qwen:latest -f Modelfile.qwen35
 
@@ -34,3 +40,8 @@ python -m src.interface.cli --text-only
 # chạy giao diện
 cd frontend
 npm run tauri dev  
+
+#####
+terminal 1 khởi động llama server: python -m src.interface.llama_cpp
+terminal 2 trong .venv313 backend chạy backend: python -m src.main
+terminal 3 trong frontend: npm run tauri dev 

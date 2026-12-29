@@ -16,7 +16,7 @@ def main() -> int:
     env = os.environ.copy()
 
     proc = subprocess.Popen(
-        ["cmd.exe", "/d", "/s", "/c", f'"{BAT_PATH}"'],
+        ["cmd.exe", "/d", "/c", "call", BAT_PATH.name],
         cwd=str(ROOT_DIR),
         env=env,
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,

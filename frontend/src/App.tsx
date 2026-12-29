@@ -40,6 +40,8 @@ import {
 } from "./engine/audioVisualizer";
 import { startPinBarsAboveTaskbar } from "./engine/pinBarsAboveTaskbar";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { TTSLipSyncPlayer } from "./engine/ttsLipSyncPlayer";
+import { createBargeInDetector } from "./engine/bargeInDetector";
 
 extensions.add(Live2DPlugin);
 Live2DModel.registerTicker(Ticker);
@@ -140,6 +142,11 @@ export default function App() {
   });
   const speechRef = useRef(speech);
   speechRef.current = speech;
+
+  // nút "Ngắt lời" gọi thẳng bargeIn
+  const bargeInActionRef = useRef<(() => void) | null>(null);
+  const bargeInDetectorRef =
+    useRef<ReturnType<typeof createBargeInDetector> | null>(null);
 
   // 1) Audio Visualizer: mode, bật/tắt và đổi màu nói vs nghe nhạc
   useEffect(() => {
@@ -631,7 +638,7 @@ export default function App() {
 
     void listen<number[]>("stheno://audio-bands", (event) => {
       const s = settingsRef.current;
-      if (!s.visualizerEnabled) return;
+      if (!s.visualizerEnabled || speechRef.current.isSpeaking) return;
       const payload = event.payload;
       if (!Array.isArray(payload)) return;
 
@@ -709,6 +716,170 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let activeTurnId = 0;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let disposed = false;
+
+    const player = new TTSLipSyncPlayer({
+      onMouthFrame: (val) => {
+        controllerRef.current?.setMouthOpen(val);
+      },
+      onBandsFrame: (bands) => {
+        if (settingsRef.current.visualizerEnabled) {
+          vizRef.current?.setBands(bands);
+        }
+      },
+      onChunkStart: (sentence) => {
+        speechRef.current.showChunk(sentence);
+      },
+      onQueueEmpty: () => {
+        speechRef.current.finishSpeaking();
+        controllerRef.current?.setMouthOpen(null);
+      },
+    });
+
+    const triggerBargeIn = () => {
+      activeTurnId += 1;
+      player.stop();
+      speechRef.current.interrupt();
+      controllerRef.current?.setMouthOpen(null);
+
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "barge_in", turn_id: activeTurnId }));
+      }
+    };
+    bargeInActionRef.current = triggerBargeIn;
+
+    const bargeIn = createBargeInDetector({
+      isAssistantSpeaking: () =>
+        player.isPlaying || speechRef.current.isSpeaking,
+      onBargeIn: triggerBargeIn,
+    });
+    bargeInDetectorRef.current = bargeIn;
+
+    const connectWs = () => {
+      if (disposed) return;
+      ws = new WebSocket("ws://127.0.0.1:8000/ws/stheno");
+
+      ws.onopen = () => {
+        console.info("[Stheno] Đã nối WS ws://127.0.0.1:8000/ws/stheno");
+      };
+
+      ws.onmessage = (event: MessageEvent<string>) => {
+        const msg = JSON.parse(event.data);
+
+        if (msg.type === "barge_in") {
+          if (typeof msg.turn_id === "number") {
+            activeTurnId = Math.max(activeTurnId, msg.turn_id);
+          }
+          player.stop();
+          speechRef.current.interrupt();
+          controllerRef.current?.setMouthOpen(null);
+          return;
+        }
+
+        if (typeof msg.turn_id === "number" && msg.turn_id !== activeTurnId) {
+          return;
+        }
+
+        if (msg.type === "turn_start") {
+          activeTurnId = msg.turn_id;
+          player.stop();
+        } else if (msg.type === "audio_chunk") {
+          player.enqueue({
+            turnId: msg.turn_id,
+            text: msg.text,
+            audioBase64: msg.audio_base64,
+          });
+        } else if (msg.type === "done" && !player.isPlaying) {
+          speechRef.current.finishSpeaking();
+          controllerRef.current?.setMouthOpen(null);
+        } else if (msg.type === "error") {
+          console.error("[SthenoServer error]", msg.message);
+        }
+      };
+
+      ws.onclose = () => {
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(connectWs, 1500);
+        }
+      };
+    };
+
+    const unlockOnce = () => {
+      void player.unlock();
+      window.removeEventListener("pointerdown", unlockOnce);
+    };
+    window.addEventListener("pointerdown", unlockOnce);
+
+    connectWs();
+
+    (window as unknown as Record<string, unknown>).__sthenoChat = {
+      send: async (text: string) => {
+        const clean = text.trim();
+        if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
+        await player.unlock();
+        activeTurnId += 1;
+        player.stop();
+        speechRef.current.interrupt();
+        controllerRef.current?.setMouthOpen(null);
+        ws.send(
+          JSON.stringify({ type: "chat", turn_id: activeTurnId, message: clean })
+        );
+      },
+      bargeIn: triggerBargeIn,
+      reset: (title = "New conversation") => {
+        ws?.send(JSON.stringify({ type: "reset", title }));
+      },
+    };
+
+    return () => {
+      disposed = true;
+      bargeInActionRef.current = null;
+      window.removeEventListener("pointerdown", unlockOnce);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      bargeIn.stop();
+      if (bargeInDetectorRef.current === bargeIn) {
+        bargeInDetectorRef.current = null;
+      }
+      ws?.close();
+      void player.dispose();
+      delete (window as unknown as Record<string, unknown>).__sthenoChat;
+    };
+  }, []);
+
+  useEffect(() => {
+    const detector = bargeInDetectorRef.current;
+    if (!detector || !settings.bargeInEnabled) {
+      detector?.stop();
+      return;
+    }
+
+    let starting = false;
+    let started = false;
+    const startOnInteraction = () => {
+      if (starting || started) return;
+      starting = true;
+      void detector.start().then(() => {
+        started = true;
+        window.removeEventListener("pointerdown", startOnInteraction);
+        console.info("[Stheno] Barge-in microphone is active.");
+      }).catch((error) => {
+        console.warn("[Stheno] Could not start barge-in microphone:", error);
+      }).finally(() => {
+        starting = false;
+      });
+    };
+
+    window.addEventListener("pointerdown", startOnInteraction);
+    return () => {
+      window.removeEventListener("pointerdown", startOnInteraction);
+      detector.stop();
+    };
+  }, [settings.bargeInEnabled]);
+
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, [data-no-drag]")) return;
@@ -720,6 +891,7 @@ export default function App() {
 
   const handleTestTalk = () => {
     if (speech.isSpeaking) {
+      bargeInActionRef.current?.();
       speech.interrupt();
       return;
     }
