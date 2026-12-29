@@ -3,8 +3,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import os
+import queue
 import re
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -26,6 +29,8 @@ ABBREVIATIONS = {"tp.", "ts.", "ths.", "gs.", "pgs.", "bs.", "ks.", "vd.", "mr."
 
 conversation: Conversation | None = None
 voice_engine: SthenoVoice | None = None
+stt_engine: Any = None
+stt_engine_lock = threading.Lock()
 
 
 def split_sentences_for_tts(text: str) -> list[str]:
@@ -65,7 +70,7 @@ def clean_for_tts(text: str) -> str:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global conversation, voice_engine
+    global conversation, voice_engine, stt_engine
 
     print("[SthenoServer] Khởi tạo Conversation...")
     conversation = Conversation(max_history_turns=10, enable_ner=ENABLE_NER)
@@ -85,6 +90,9 @@ async def lifespan(_app: FastAPI):
             print("[SthenoServer] Tắt SthenoVoice worker...")
             await asyncio.to_thread(voice_engine.shutdown)
             voice_engine = None
+        if stt_engine is not None:
+            stt_engine.close()
+            stt_engine = None
 
 
 app = FastAPI(lifespan=lifespan)
@@ -111,10 +119,62 @@ async def ws_stheno(ws: WebSocket):
 
     state = TurnState()
     send_lock = asyncio.Lock()
+    stt_audio_queue: queue.Queue | None = None
+    stt_task: asyncio.Task[None] | None = None
+    stt_sample_rate = 16000
+    socket_connected = True
+    loop = asyncio.get_running_loop()
 
     async def send(payload: dict[str, Any]) -> None:
         async with send_lock:
             await ws.send_json(payload)
+
+    async def stop_stt() -> None:
+        nonlocal stt_audio_queue, stt_task
+        audio_queue = stt_audio_queue
+        task = stt_task
+        stt_audio_queue = None
+        stt_task = None
+        if audio_queue is not None:
+            audio_queue.put(None)
+        if task is not None:
+            await task
+
+    async def start_stt(sample_rate: int) -> None:
+        nonlocal stt_audio_queue, stt_task, stt_sample_rate
+        await stop_stt()
+        stt_sample_rate = sample_rate
+        audio_queue: queue.Queue = queue.Queue()
+        stt_audio_queue = audio_queue
+
+        async def run_stt() -> None:
+            def on_update(result: Any) -> None:
+                payload = {
+                    "type": "stt_result",
+                    "text": result.text,
+                    "partial": result.partial,
+                    "is_final": result.is_final,
+                }
+                asyncio.run_coroutine_threadsafe(send(payload), loop).result()
+
+            def transcribe() -> None:
+                global stt_engine
+                with stt_engine_lock:
+                    if stt_engine is None:
+                        from src.voice.STT.Vietnote.vietnote_engine import (
+                            VietNoteEngine,
+                        )
+
+                        stt_engine = VietNoteEngine()
+                    stt_engine.transcribe_stream(audio_queue, on_update)
+
+            try:
+                await asyncio.to_thread(transcribe)
+            except Exception as exc:
+                if socket_connected:
+                    await send({"type": "stt_error", "message": str(exc)})
+
+        stt_task = asyncio.create_task(run_stt())
 
     async def cancel_active_turn(new_turn_id: int | None = None) -> None:
         if new_turn_id is not None:
@@ -205,8 +265,53 @@ async def ws_stheno(ws: WebSocket):
 
     try:
         while True:
-            data = await ws.receive_json()
+            incoming = await ws.receive()
+            if incoming["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(incoming.get("code", 1000))
+            audio_data = incoming.get("bytes")
+            if audio_data is not None:
+                if stt_audio_queue is None:
+                    continue
+                if len(audio_data) % 4:
+                    await send({
+                        "type": "stt_error",
+                        "message": "Dữ liệu audio không hợp lệ.",
+                    })
+                    await stop_stt()
+                    continue
+                import numpy as np
+
+                stt_audio_queue.put(
+                    (
+                        np.frombuffer(audio_data, dtype=np.float32).copy(),
+                        stt_sample_rate,
+                    )
+                )
+                continue
+
+            text_data = incoming.get("text")
+            if text_data is None:
+                continue
+            data = json.loads(text_data)
             msg_type = data.get("type")
+
+            if msg_type == "stt_start":
+                sample_rate = data.get("sample_rate")
+                if (
+                    not isinstance(sample_rate, int)
+                    or not 8000 <= sample_rate <= 192000
+                ):
+                    await send({
+                        "type": "stt_error",
+                        "message": "Tần số lấy mẫu microphone không hợp lệ.",
+                    })
+                    continue
+                await start_stt(sample_rate)
+                continue
+
+            if msg_type == "stt_stop":
+                await stop_stt()
+                continue
 
             if msg_type == "barge_in":
                 incoming_id = data.get("turn_id")
@@ -239,8 +344,10 @@ async def ws_stheno(ws: WebSocket):
             state.active_task = asyncio.create_task(run_turn(my_turn, user_text))
 
     except WebSocketDisconnect:
+        socket_connected = False
         print("[SthenoServer] Frontend ngắt kết nối.")
         await cancel_active_turn()
+        await stop_stt()
 
 
 if __name__ == "__main__":

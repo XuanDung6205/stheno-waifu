@@ -240,9 +240,13 @@ class VietNoteEngine:
                 if chunk is None:
                     break
 
+                sample_rate = self.config.sample_rate
+                if isinstance(chunk, tuple):
+                    chunk, sample_rate = chunk
+
                 chunk = self._prepare_audio(
                     chunk,
-                    self.config.sample_rate
+                    sample_rate
                 )
 
                 if len(chunk) == 0:

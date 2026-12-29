@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Application, Ticker, extensions } from "pixi.js";
 import { Live2DModel, Live2DPlugin } from "untitled-pixi-live2d-engine/cubism";
 import {
@@ -43,6 +43,20 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TTSLipSyncPlayer } from "./engine/ttsLipSyncPlayer";
 import { createBargeInDetector } from "./engine/bargeInDetector";
 
+interface QuickMenuState {
+  open: boolean;
+  x: number;
+  y: number;
+}
+
+interface SttCapture {
+  stream: MediaStream;
+  context: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  processor: ScriptProcessorNode;
+  silentGain: GainNode;
+}
+
 extensions.add(Live2DPlugin);
 Live2DModel.registerTicker(Ticker);
 
@@ -55,6 +69,11 @@ const RANDOM_ENTRANCE_MODES = [
   "slide-left",
   "slide-right",
 ] as const;
+
+function splitTranscriptWords(text: string): string[] {
+  return text.trim().split(/\s+/).filter(Boolean);
+}
+
 
 function resolveEntranceMode(mode: EntranceSettingMode): EntranceMode {
   if (mode !== "random") return mode;
@@ -147,6 +166,42 @@ export default function App() {
   const bargeInActionRef = useRef<(() => void) | null>(null);
   const bargeInDetectorRef =
     useRef<ReturnType<typeof createBargeInDetector> | null>(null);
+
+  const MENU_W = 270;
+  const MENU_H = 360;
+
+  const [quickMenu, setQuickMenu] = useState<QuickMenuState>({
+    open: false,
+    x: 0,
+    y: 0,
+  });
+  const [chatDraft, setChatDraft] = useState("");
+  const [micStatus, setMicStatus] = useState<
+    "off" | "waiting" | "active" | "error"
+  >(settings.bargeInEnabled ? "waiting" : "off");
+  const micStatusRef = useRef(micStatus);
+  micStatusRef.current = micStatus;
+  const [sttStatus, setSttStatus] = useState<
+    "idle" | "listening" | "processing" | "error"
+  >("idle");
+  const [sttTranscript, setSttTranscript] = useState("");
+  const [sttError, setSttError] = useState("");
+  const sttTranscriptRef = useRef("");
+  const suppressedSttWordCountRef = useRef(0);
+  const discardNextSttFinalRef = useRef(false);
+  const restartSttAfterFinalRef = useRef(false);
+  const sttSessionActiveRef = useRef(false);
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const sendChatRef = useRef<((text: string) => Promise<void>) | null>(null);
+  const userActivatedMicRef = useRef(false);
+  const sttCaptureRef = useRef<SttCapture | null>(null);
+  const sttStartingRef = useRef(false);
+  const sttStartGenerationRef = useRef(0);
+  const sttControlsRef = useRef<{
+    start: () => Promise<void>;
+    stop: () => void;
+  } | null>(null);
 
   // 1) Audio Visualizer: mode, bật/tắt và đổi màu nói vs nghe nhạc
   useEffect(() => {
@@ -765,10 +820,80 @@ export default function App() {
 
       ws.onopen = () => {
         console.info("[Stheno] Đã nối WS ws://127.0.0.1:8000/ws/stheno");
+        if (
+          settingsRef.current.bargeInEnabled &&
+          micStatusRef.current === "active"
+        ) {
+          void sttControlsRef.current?.start();
+        }
       };
 
       ws.onmessage = (event: MessageEvent<string>) => {
         const msg = JSON.parse(event.data);
+
+        if (msg.type === "stt_result") {
+          if (msg.is_final) {
+            sttSessionActiveRef.current = false;
+            if (discardNextSttFinalRef.current) {
+              discardNextSttFinalRef.current = false;
+              suppressedSttWordCountRef.current = 0;
+              sttTranscriptRef.current = "";
+              setSttTranscript("");
+              const restartStt =
+                restartSttAfterFinalRef.current &&
+                settingsRef.current.bargeInEnabled &&
+                micStatusRef.current === "active";
+              restartSttAfterFinalRef.current = false;
+              if (restartStt) {
+                void sttControlsRef.current?.start();
+              } else {
+                setSttStatus("idle");
+              }
+              return;
+            }
+            const recognized = splitTranscriptWords(
+              String(msg.text ?? "")
+            ).slice(suppressedSttWordCountRef.current).join(" ");
+            if (recognized) {
+              setChatDraft((draft) =>
+                [draft.trim(), recognized].filter(Boolean).join(" ")
+              );
+            }
+            suppressedSttWordCountRef.current = 0;
+            sttTranscriptRef.current = "";
+            setSttTranscript("");
+            setSttStatus("idle");
+          } else {
+            const transcript = splitTranscriptWords(
+              String(msg.partial ?? "")
+            ).slice(suppressedSttWordCountRef.current).join(" ");
+            sttTranscriptRef.current = transcript;
+            setSttTranscript(transcript);
+          }
+          return;
+        }
+
+        if (msg.type === "stt_error") {
+          sttSessionActiveRef.current = false;
+          discardNextSttFinalRef.current = false;
+          restartSttAfterFinalRef.current = false;
+          releaseSttCapture();
+          if (ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "stt_stop" }));
+          }
+          const partial = sttTranscriptRef.current.trim();
+          if (partial) {
+            setChatDraft((draft) =>
+              [draft.trim(), partial].filter(Boolean).join(" ")
+            );
+          }
+          suppressedSttWordCountRef.current = 0;
+          sttTranscriptRef.current = "";
+          setSttError(String(msg.message ?? "Không nhận dạng được giọng nói."));
+          setSttStatus("error");
+          setSttTranscript("");
+          return;
+        }
 
         if (msg.type === "barge_in") {
           if (typeof msg.turn_id === "number") {
@@ -802,6 +927,14 @@ export default function App() {
       };
 
       ws.onclose = () => {
+        sttSessionActiveRef.current = false;
+        discardNextSttFinalRef.current = false;
+        restartSttAfterFinalRef.current = false;
+        if (sttCaptureRef.current) {
+          releaseSttCapture();
+          setSttError("Mất kết nối tới máy chủ STT.");
+          setSttStatus("error");
+        }
         if (!disposed) {
           reconnectTimer = window.setTimeout(connectWs, 1500);
         }
@@ -814,21 +947,145 @@ export default function App() {
     };
     window.addEventListener("pointerdown", unlockOnce);
 
+    const releaseSttCapture = () => {
+      const capture = sttCaptureRef.current;
+      if (!capture) return;
+      sttCaptureRef.current = null;
+      capture.processor.onaudioprocess = null;
+      capture.source.disconnect();
+      capture.processor.disconnect();
+      capture.silentGain.disconnect();
+      capture.stream.getTracks().forEach((track) => track.stop());
+      if (capture.context.state !== "closed") {
+        void capture.context.close();
+      }
+    };
+
+    const stopStt = () => {
+      sttStartGenerationRef.current += 1;
+      sttStartingRef.current = false;
+      if (!sttCaptureRef.current) {
+        setSttStatus((status) => status === "listening" ? "idle" : status);
+        return;
+      }
+      releaseSttCapture();
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "stt_stop" }));
+        setSttStatus("processing");
+      } else {
+        setSttStatus("error");
+        setSttError("Mất kết nối tới máy chủ STT.");
+      }
+    };
+
+    const startStt = async () => {
+      if (sttCaptureRef.current || sttStartingRef.current) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setSttError("Chưa kết nối được tới máy chủ.");
+        setSttStatus("error");
+        return;
+      }
+
+      sttStartingRef.current = true;
+      const startGeneration = ++sttStartGenerationRef.current;
+      suppressedSttWordCountRef.current = 0;
+      sttTranscriptRef.current = "";
+      setSttError("");
+      setSttTranscript("");
+      setSttStatus("listening");
+      let stream: MediaStream | null = null;
+      let context: AudioContext | null = null;
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+        if (disposed || startGeneration !== sttStartGenerationRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        context = new AudioContext({ sampleRate: 16000 });
+        await context.resume();
+        if (disposed || startGeneration !== sttStartGenerationRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          if (context.state !== "closed") void context.close();
+          return;
+        }
+
+        const source = context.createMediaStreamSource(stream);
+        const processor = context.createScriptProcessor(4096, 1, 1);
+        const silentGain = context.createGain();
+        silentGain.gain.value = 0;
+        const capture: SttCapture = {
+          stream,
+          context,
+          source,
+          processor,
+          silentGain,
+        };
+        sttCaptureRef.current = capture;
+
+        ws.send(JSON.stringify({
+          type: "stt_start",
+          sample_rate: context.sampleRate,
+        }));
+        sttSessionActiveRef.current = true;
+        processor.onaudioprocess = (event) => {
+          if (
+            sttCaptureRef.current !== capture ||
+            ws?.readyState !== WebSocket.OPEN
+          ) {
+            return;
+          }
+          ws.send(new Float32Array(event.inputBuffer.getChannelData(0)).buffer);
+        };
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(context.destination);
+      } catch (error) {
+        releaseSttCapture();
+        stream?.getTracks().forEach((track) => track.stop());
+        if (context && context.state !== "closed") {
+          void context.close();
+        }
+        setSttError(
+          error instanceof Error ? error.message : "Không thể mở microphone."
+        );
+        setSttStatus("error");
+        console.warn("[Stheno] Could not start STT microphone:", error);
+      } finally {
+        sttStartingRef.current = false;
+      }
+    };
+    sttControlsRef.current = { start: startStt, stop: stopStt };
+
     connectWs();
 
+    const sendChat = async (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        console.warn("[Stheno] WS chưa kết nối, chưa gửi được tin nhắn.");
+        return;
+      }
+      await player.unlock();
+      activeTurnId += 1;
+      player.stop();
+      speechRef.current.interrupt();
+      controllerRef.current?.setMouthOpen(null);
+      ws.send(
+        JSON.stringify({ type: "chat", turn_id: activeTurnId, message: clean })
+      );
+    };
+    sendChatRef.current = sendChat;
+
     (window as unknown as Record<string, unknown>).__sthenoChat = {
-      send: async (text: string) => {
-        const clean = text.trim();
-        if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
-        await player.unlock();
-        activeTurnId += 1;
-        player.stop();
-        speechRef.current.interrupt();
-        controllerRef.current?.setMouthOpen(null);
-        ws.send(
-          JSON.stringify({ type: "chat", turn_id: activeTurnId, message: clean })
-        );
-      },
+      send: sendChat,
       bargeIn: triggerBargeIn,
       reset: (title = "New conversation") => {
         ws?.send(JSON.stringify({ type: "reset", title }));
@@ -838,6 +1095,9 @@ export default function App() {
     return () => {
       disposed = true;
       bargeInActionRef.current = null;
+      sendChatRef.current = null;
+      sttControlsRef.current = null;
+      releaseSttCapture();
       window.removeEventListener("pointerdown", unlockOnce);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       bargeIn.stop();
@@ -854,31 +1114,155 @@ export default function App() {
     const detector = bargeInDetectorRef.current;
     if (!detector || !settings.bargeInEnabled) {
       detector?.stop();
+      setMicStatus("off");
       return;
     }
 
+    let cancelled = false;
     let starting = false;
     let started = false;
-    const startOnInteraction = () => {
-      if (starting || started) return;
+
+    const startDetector = () => {
+      if (cancelled || starting || started) return;
       starting = true;
-      void detector.start().then(() => {
-        started = true;
-        window.removeEventListener("pointerdown", startOnInteraction);
-        console.info("[Stheno] Barge-in microphone is active.");
-      }).catch((error) => {
-        console.warn("[Stheno] Could not start barge-in microphone:", error);
-      }).finally(() => {
-        starting = false;
-      });
+      userActivatedMicRef.current = true;
+      void detector
+        .start()
+        .then(() => {
+          if (cancelled) {
+            detector.stop();
+            return;
+          }
+          started = true;
+          setMicStatus("active");
+          window.removeEventListener("pointerdown", startDetector);
+          console.info("[Stheno] Barge-in microphone is active.");
+        })
+        .catch((error) => {
+          if (!cancelled) setMicStatus("error");
+          console.warn("[Stheno] Could not start barge-in microphone:", error);
+        })
+        .finally(() => {
+          starting = false;
+        });
     };
 
-    window.addEventListener("pointerdown", startOnInteraction);
+    setMicStatus("waiting");
+    window.addEventListener("pointerdown", startDetector);
+    if (userActivatedMicRef.current) {
+      startDetector();
+    }
+
     return () => {
-      window.removeEventListener("pointerdown", startOnInteraction);
+      cancelled = true;
+      window.removeEventListener("pointerdown", startDetector);
       detector.stop();
     };
   }, [settings.bargeInEnabled]);
+
+  useEffect(() => {
+    if (settings.bargeInEnabled && micStatus === "active") {
+      void sttControlsRef.current?.start();
+    } else {
+      sttControlsRef.current?.stop();
+    }
+
+    return () => sttControlsRef.current?.stop();
+  }, [settings.bargeInEnabled, micStatus]);
+
+  useEffect(() => {
+    if (!quickMenu.open) return;
+    const close = () => {
+      setQuickMenu((m) => (m.open ? { ...m, open: false } : m));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", close);
+    };
+  }, [quickMenu.open]);
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const x = Math.min(e.clientX, window.innerWidth - MENU_W - 12);
+    const y = Math.min(e.clientY, window.innerHeight - MENU_H - 12);
+    setQuickMenu({ open: true, x: Math.max(12, x), y: Math.max(12, y) });
+  };
+
+  const handleToggleMic = () => {
+    const detector = bargeInDetectorRef.current;
+    if (
+      settingsRef.current.bargeInEnabled &&
+      (micStatus === "waiting" || micStatus === "error") &&
+      detector
+    ) {
+      userActivatedMicRef.current = true;
+      void detector
+        .start()
+        .then(() => {
+          setMicStatus("active");
+          console.info("[Stheno] Barge-in microphone is active.");
+        })
+        .catch((error) => {
+          setMicStatus("error");
+          console.warn("[Stheno] Could not start barge-in microphone:", error);
+        });
+      return;
+    }
+
+    const next = !settingsRef.current.bargeInEnabled;
+    if (next) userActivatedMicRef.current = true;
+    setSettings((prev) => ({ ...prev, bargeInEnabled: next }));
+  };
+
+  const chatDraftWithTranscript = sttTranscript
+    ? `${chatDraft}${chatDraft && !/\s$/.test(chatDraft) ? " " : ""}${sttTranscript}`
+    : chatDraft;
+
+  const sendQuickChat = () => {
+    const text = chatDraftWithTranscript.trim();
+    if (!text) return;
+    const sttPending =
+      sttStatus === "listening" || sttStatus === "processing";
+    const restartStt =
+      settingsRef.current.bargeInEnabled && micStatusRef.current === "active";
+    if (sttSessionActiveRef.current) {
+      discardNextSttFinalRef.current = true;
+      restartSttAfterFinalRef.current = restartStt;
+      sttControlsRef.current?.stop();
+    } else if (sttPending) {
+      sttControlsRef.current?.stop();
+    }
+    void sendChatRef.current?.(text);
+    setChatDraft("");
+    setSttTranscript("");
+    sttTranscriptRef.current = "";
+    suppressedSttWordCountRef.current = 0;
+    setQuickMenu((m) => ({ ...m, open: false }));
+    if (restartStt && !sttSessionActiveRef.current) {
+      void sttControlsRef.current?.start();
+    }
+  };
+
+  const handleQuickSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    sendQuickChat();
+  };
+
+  useLayoutEffect(() => {
+    const input = chatInputRef.current;
+    if (!input) return;
+    const maxHeight = 220;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
+    input.style.overflowY = input.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [chatDraftWithTranscript, quickMenu.open]);
 
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -961,6 +1345,7 @@ export default function App() {
         ref={canvasHostRef}
         className="stheno-canvas-host stheno-enter-hidden"
         onPointerDown={handleDragStart}
+        onContextMenu={handleContextMenu}
         style={{
           position: "absolute",
           inset: 0,
@@ -1039,6 +1424,201 @@ export default function App() {
           {speech.isSpeaking ? "Ngắt lời" : "Thử nói"}
         </button>
       </div>
+      {quickMenu.open && (
+        <div
+          data-hit-target
+          data-no-drag
+          onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{
+            position: "fixed",
+            left: quickMenu.x,
+            top: quickMenu.y,
+            width: MENU_W,
+            zIndex: 40,
+            borderRadius: 12,
+            padding: 12,
+            background: "rgba(18, 22, 32, 0.92)",
+            border: "1px solid rgba(255, 255, 255, 0.18)",
+            backdropFilter: "blur(10px)",
+            boxShadow: "0 12px 32px rgba(0, 0, 0, 0.45)",
+            color: "#f4f6fb",
+            fontSize: 12,
+            boxSizing: "border-box",
+          }}
+        >
+          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+            <button
+              type="button"
+              onClick={handleToggleMic}
+              style={{
+                ...pillBtnStyle,
+                flex: 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                borderRadius: 8,
+                padding: "6px 8px",
+              }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: "50%",
+                  background:
+                    micStatus === "active"
+                      ? "#34d399"
+                      : micStatus === "waiting"
+                        ? "#fbbf24"
+                        : micStatus === "error"
+                          ? "#f87171"
+                          : "#94a3b8",
+                }}
+              />
+              {micStatus === "active"
+                ? "Mic: Bật"
+                : micStatus === "waiting"
+                  ? "Mic: Chờ chạm"
+                  : micStatus === "error"
+                    ? "Mic: Lỗi"
+                    : "Mic: Tắt"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                bargeInActionRef.current?.();
+                setQuickMenu((m) => ({ ...m, open: false }));
+              }}
+              style={{
+                ...pillBtnStyle,
+                borderRadius: 8,
+                padding: "6px 10px",
+                opacity: speech.isSpeaking ? 1 : 0.65,
+              }}
+            >
+              Dừng nói
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleQuickSend}
+            style={{ display: "flex", alignItems: "flex-end", gap: 6 }}
+          >
+            <textarea
+              ref={chatInputRef}
+              autoFocus
+              rows={1}
+              value={chatDraftWithTranscript}
+              onKeyDown={(e) => {
+                if (
+                  e.key !== "Enter" ||
+                  e.shiftKey ||
+                  e.nativeEvent.isComposing
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                sendQuickChat();
+              }}
+              onChange={(e) => {
+                const nextValue = e.currentTarget.value;
+                const partialWords = splitTranscriptWords(
+                  sttTranscriptRef.current
+                ).length;
+                if (partialWords > 0) {
+                  suppressedSttWordCountRef.current += partialWords;
+                  sttTranscriptRef.current = "";
+                  setSttTranscript("");
+                }
+                setChatDraft(nextValue);
+              }}
+              placeholder="Nhắn Stheno..."
+              style={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 34,
+                maxHeight: 220,
+                padding: "7px 10px",
+                borderRadius: 8,
+                border: "1px solid rgba(255, 255, 255, 0.16)",
+                background: "rgba(0, 0, 0, 0.35)",
+                color: "#f4f6fb",
+                fontSize: 13,
+                lineHeight: 1.4,
+                fontFamily: "inherit",
+                outline: "none",
+                resize: "none",
+                overflowY: "hidden",
+              }}
+            />
+            <button
+              type="submit"
+              disabled={!chatDraftWithTranscript.trim()}
+              style={{
+                border: "none",
+                borderRadius: 8,
+                padding: "7px 12px",
+                background: chatDraftWithTranscript.trim()
+                  ? "#6366f1"
+                  : "rgba(99, 102, 241, 0.45)",
+                color: "#fff",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: chatDraftWithTranscript.trim()
+                  ? "pointer"
+                  : "not-allowed",
+              }}
+            >
+              Gửi
+            </button>
+          </form>
+
+          {sttError && (
+            <div
+              style={{
+                marginTop: 6,
+                color: "#fca5a5",
+                fontSize: 11,
+                lineHeight: 1.4,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {sttError}
+            </div>
+          )}
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginTop: 8,
+              paddingTop: 6,
+              borderTop: "1px solid rgba(255, 255, 255, 0.1)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setQuickMenu((m) => ({ ...m, open: false }));
+              }}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "rgba(244, 246, 251, 0.7)",
+                fontSize: 11,
+                cursor: "pointer",
+                padding: 0,
+              }}
+            >
+              Đóng (Esc)
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
