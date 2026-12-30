@@ -50,6 +50,8 @@ import {
   splitTranscriptWords,
   type QuickMenuAction,
   type QuickMenuSnapshot,
+  type AssistantState,
+  type WsStatus,
 } from "./types/quickMenu";
 import { TTSLipSyncPlayer } from "./engine/ttsLipSyncPlayer";
 import { createBargeInDetector } from "./engine/bargeInDetector";
@@ -67,6 +69,9 @@ extensions.add(Live2DPlugin);
 Live2DModel.registerTicker(Ticker);
 
 const MODEL_URL = "/avatars/stheno_original/stheno.model3.json";
+const AI_BACKEND_ENABLED = import.meta.env.VITE_AI_ENABLED !== "false";
+const WS_CONNECTION_ERROR = "Chưa kết nối được tới máy chủ.";
+
 const ZERO_BANDS = new Float32Array(24);
 const LAST_ENTRANCE_MODE_KEY = "stheno.lastEntranceMode.v1";
 const RANDOM_ENTRANCE_MODES = [
@@ -171,7 +176,7 @@ export default function App() {
 
   const [micStatus, setMicStatus] = useState<
     "off" | "waiting" | "active" | "error"
-  >(settings.bargeInEnabled ? "waiting" : "off");
+  >("off");
   const micStatusRef = useRef(micStatus);
   micStatusRef.current = micStatus;
   const [sttStatus, setSttStatus] = useState<
@@ -193,7 +198,6 @@ export default function App() {
   const emitSttFinalRef = useRef<((text: string) => void) | null>(null);
 
   const sendChatRef = useRef<((text: string) => Promise<void>) | null>(null);
-  const userActivatedMicRef = useRef(false);
   const sttCaptureRef = useRef<SttCapture | null>(null);
   const sttStartingRef = useRef(false);
   const sttStartGenerationRef = useRef(0);
@@ -201,6 +205,59 @@ export default function App() {
     start: () => Promise<void>;
     stop: () => void;
   } | null>(null);
+
+  const resetChatRef = useRef<(() => void) | null>(null);
+  const [wsStatus, setWsStatus] = useState<WsStatus>(
+    AI_BACKEND_ENABLED ? "connecting" : "disabled"
+  );
+  const wsStatusRef = useRef<WsStatus>(wsStatus);
+  wsStatusRef.current = wsStatus;
+  const [isThinking, setIsThinking] = useState(false);
+  const isThinkingRef = useRef(isThinking);
+  isThinkingRef.current = isThinking;
+  const wasConnectedRef = useRef(false);
+  const prevAssistantStateRef = useRef<AssistantState>(
+    AI_BACKEND_ENABLED ? "connecting" : "standalone"
+  );
+  const thinkingElRef = useRef<HTMLDivElement | null>(null);
+
+  const assistantState: AssistantState = !AI_BACKEND_ENABLED
+    ? "standalone"
+    : wsStatus === "disconnected"
+      ? "disconnected"
+      : wsStatus === "connecting"
+        ? "connecting"
+        : isThinking
+          ? "thinking"
+          : speech.isSpeaking
+            ? "speaking"
+            : sttStatus === "listening" || sttStatus === "processing"
+              ? "listening"
+              : "idle";
+  const assistantStateRef = useRef<AssistantState>(assistantState);
+  assistantStateRef.current = assistantState;
+
+  useEffect(() => {
+    if (!motionReady) return;
+    const vfx = vfxRef.current;
+    const prev = prevAssistantStateRef.current;
+    prevAssistantStateRef.current = assistantState;
+
+    // Sẽ nối vào naturalMotion.ts ở Bước 4
+    controllerRef.current?.setAssistantState(assistantState);
+
+    // if (assistantState === "thinking") {
+    //   vfx?.spawnCurious(1);
+    //   const timer = window.setInterval(() => {
+    //     vfx?.spawnCurious(1);
+    //   }, 2200);
+    //   return () => window.clearInterval(timer);
+    // }
+
+    if (assistantState === "disconnected" && prev !== "disconnected") {
+      vfx?.spawnSigh();
+    }
+  }, [assistantState, motionReady]);
 
   // 1) Audio Visualizer: mode, bật/tắt và đổi màu nói vs nghe nhạc
   useEffect(() => {
@@ -422,6 +479,7 @@ export default function App() {
     document.documentElement.style.setProperty("--stheno-zoom-scale", "1");
     document.documentElement.style.setProperty("--stheno-zoom-head-delta", "0px");
     document.documentElement.style.setProperty("--stheno-zoom-offset-y", "0px");
+
     let cancelled = false;
     let initialized = false;
     let app: Application | null = null;
@@ -500,9 +558,17 @@ export default function App() {
           el.style.opacity = level.toFixed(3);
           el.style.visibility = level > 0.005 ? "visible" : "hidden";
         },
+        onThinkingProgress: (level) => {
+          const el = thinkingElRef.current;
+          if (!el) return;
+          el.style.opacity = level.toFixed(3);
+          el.style.visibility = level > 0.01 ? "visible" : "hidden";
+          el.dataset.active = level > 0.01 ? "true" : "false";
+        },
         onZoomFrame: (scale, headDeltaY, offsetY) => {
           zoomScale = scale;
           zoomOffsetY = offsetY;
+
           document.documentElement.style.setProperty("--stheno-zoom-scale", scale.toString());
           document.documentElement.style.setProperty(
             "--stheno-zoom-head-delta",
@@ -770,6 +836,7 @@ export default function App() {
       document.documentElement.style.removeProperty("--stheno-zoom-scale");
       document.documentElement.style.removeProperty("--stheno-zoom-head-delta");
       document.documentElement.style.removeProperty("--stheno-zoom-offset-y");
+
       unlistenTray?.();
       unlistenSettings?.();
       unlistenAudio?.();
@@ -814,6 +881,7 @@ export default function App() {
         }
       },
       onChunkStart: (sentence) => {
+        setIsThinking(false);
         speechRef.current.showChunk(sentence);
       },
       onQueueEmpty: () => {
@@ -823,6 +891,7 @@ export default function App() {
     });
 
     const triggerBargeIn = () => {
+      setIsThinking(false);
       activeTurnId += 1;
       player.stop();
       speechRef.current.interrupt();
@@ -846,6 +915,12 @@ export default function App() {
       ws = new WebSocket("ws://127.0.0.1:8000/ws/stheno");
 
       ws.onopen = () => {
+        wasConnectedRef.current = true;
+        setWsStatus("connected");
+        if (sttErrorRef.current === WS_CONNECTION_ERROR) {
+          setSttError("");
+          setSttStatus("idle");
+        }
         console.info("[Stheno] Đã nối WS ws://127.0.0.1:8000/ws/stheno");
         if (
           settingsRef.current.bargeInEnabled &&
@@ -919,6 +994,7 @@ export default function App() {
         }
 
         if (msg.type === "barge_in") {
+          setIsThinking(false);
           if (typeof msg.turn_id === "number") {
             activeTurnId = Math.max(activeTurnId, msg.turn_id);
           }
@@ -933,6 +1009,7 @@ export default function App() {
         }
 
         if (msg.type === "turn_start") {
+          setIsThinking(true);
           activeTurnId = msg.turn_id;
           player.stop();
         } else if (msg.type === "audio_chunk") {
@@ -942,23 +1019,29 @@ export default function App() {
             audioBase64: msg.audio_base64,
           });
         } else if (msg.type === "done" && !player.isPlaying) {
+          setIsThinking(false);
           speechRef.current.finishSpeaking();
           controllerRef.current?.setMouthOpen(null);
         } else if (msg.type === "error") {
+          setIsThinking(false);
           console.error("[SthenoServer error]", msg.message);
         }
       };
 
       ws.onclose = () => {
+        if (!disposed) {
+          setWsStatus("disconnected");
+          setIsThinking(false);
+        }
         sttSessionActiveRef.current = false;
         discardNextSttFinalRef.current = false;
         restartSttAfterFinalRef.current = false;
         if (sttCaptureRef.current) {
           releaseSttCapture();
-          setSttError("Mất kết nối tới máy chủ STT.");
-          setSttStatus("error");
         }
         if (!disposed) {
+          setSttError(WS_CONNECTION_ERROR);
+          setSttStatus("error");
           reconnectTimer = window.setTimeout(connectWs, 1500);
         }
       };
@@ -997,14 +1080,14 @@ export default function App() {
         setSttStatus("processing");
       } else {
         setSttStatus("error");
-        setSttError("Mất kết nối tới máy chủ STT.");
+        setSttError(WS_CONNECTION_ERROR);
       }
     };
 
     const startStt = async () => {
       if (sttCaptureRef.current || sttStartingRef.current) return;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
-        setSttError("Chưa kết nối được tới máy chủ.");
+        setSttError(WS_CONNECTION_ERROR);
         setSttStatus("error");
         return;
       }
@@ -1087,7 +1170,9 @@ export default function App() {
     };
     sttControlsRef.current = { start: startStt, stop: stopStt };
 
-    connectWs();
+    if (AI_BACKEND_ENABLED) {
+      connectWs();
+    }
 
     const sendChat = async (text: string) => {
       const clean = text.trim();
@@ -1101,24 +1186,50 @@ export default function App() {
       player.stop();
       speechRef.current.interrupt();
       controllerRef.current?.setMouthOpen(null);
+      setIsThinking(true);
       ws.send(
         JSON.stringify({ type: "chat", turn_id: activeTurnId, message: clean })
       );
     };
+
     sendChatRef.current = sendChat;
+    const resetChat = () => {
+      activeTurnId += 1;
+      player.stop();
+      speechRef.current.interrupt();
+      controllerRef.current?.setMouthOpen(null);
+      setIsThinking(false);
+      const restartStt =
+        AI_BACKEND_ENABLED &&
+        settingsRef.current.bargeInEnabled &&
+        micStatusRef.current === "active";
+      if (sttSessionActiveRef.current) {
+        discardNextSttFinalRef.current = true;
+        restartSttAfterFinalRef.current = restartStt;
+        sttControlsRef.current?.stop();
+      }
+      sttTranscriptRef.current = "";
+      setSttTranscript("");
+      suppressedSttWordCountRef.current = 0;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "reset", title: "New conversation" }));
+      } else {
+        console.warn("[Stheno] WS chưa kết nối, chưa reset được chat.");
+      }
+    };
+    resetChatRef.current = resetChat;
 
     (window as unknown as Record<string, unknown>).__sthenoChat = {
       send: sendChat,
       bargeIn: triggerBargeIn,
-      reset: (title = "New conversation") => {
-        ws?.send(JSON.stringify({ type: "reset", title }));
-      },
+      reset: resetChat,
     };
 
     return () => {
       disposed = true;
       bargeInActionRef.current = null;
       sendChatRef.current = null;
+      resetChatRef.current = null;
       sttControlsRef.current = null;
       releaseSttCapture();
       window.removeEventListener("pointerdown", unlockOnce);
@@ -1135,52 +1246,10 @@ export default function App() {
 
   useEffect(() => {
     const detector = bargeInDetectorRef.current;
-    if (!detector || !settings.bargeInEnabled) {
+    if (!AI_BACKEND_ENABLED || !detector || !settings.bargeInEnabled) {
       detector?.stop();
       setMicStatus("off");
-      return;
     }
-
-    let cancelled = false;
-    let starting = false;
-    let started = false;
-
-    const startDetector = () => {
-      if (cancelled || starting || started) return;
-      starting = true;
-      userActivatedMicRef.current = true;
-      void detector
-        .start()
-        .then(() => {
-          if (cancelled) {
-            detector.stop();
-            return;
-          }
-          started = true;
-          setMicStatus("active");
-          window.removeEventListener("pointerdown", startDetector);
-          console.info("[Stheno] Barge-in microphone is active.");
-        })
-        .catch((error) => {
-          if (!cancelled) setMicStatus("error");
-          console.warn("[Stheno] Could not start barge-in microphone:", error);
-        })
-        .finally(() => {
-          starting = false;
-        });
-    };
-
-    setMicStatus("waiting");
-    window.addEventListener("pointerdown", startDetector);
-    if (userActivatedMicRef.current) {
-      startDetector();
-    }
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener("pointerdown", startDetector);
-      detector.stop();
-    };
   }, [settings.bargeInEnabled]);
 
   useEffect(() => {
@@ -1205,6 +1274,8 @@ export default function App() {
         sttStatus: sttStatusRef.current,
         sttPartial: sttTranscriptRef.current,
         sttError: sttErrorRef.current,
+        wsStatus: wsStatusRef.current,
+        assistantState: assistantStateRef.current,
       };
       void emit(QUICK_MENU_EVENTS.state, payload);
     };
@@ -1236,34 +1307,34 @@ export default function App() {
     void listen<QuickMenuAction>(QUICK_MENU_EVENTS.action, (event) => {
       const action = event.payload;
       if (action.type === "toggle_mic") {
+        if (!AI_BACKEND_ENABLED) return;
         const detector = bargeInDetectorRef.current;
         const currentMic = micStatusRef.current;
-        if (
-          settingsRef.current.bargeInEnabled &&
-          (currentMic === "waiting" || currentMic === "error") &&
-          detector
-        ) {
-          userActivatedMicRef.current = true;
-          void detector
-            .start()
-            .then(() => {
-              setMicStatus("active");
-              console.info("[Stheno] Barge-in microphone is active.");
-            })
-            .catch((error) => {
-              setMicStatus("error");
-              console.warn(
-                "[Stheno] Could not start barge-in microphone:",
-                error
-              );
-            });
+        if (currentMic === "active") {
+          setSettings((prev) => ({ ...prev, bargeInEnabled: false }));
           return;
         }
-        const next = !settingsRef.current.bargeInEnabled;
-        if (next) userActivatedMicRef.current = true;
-        setSettings((prev) => ({ ...prev, bargeInEnabled: next }));
+        if (currentMic === "waiting" || !detector) return;
+
+        setSettings((prev) => ({ ...prev, bargeInEnabled: true }));
+        setMicStatus("waiting");
+        void detector
+          .start()
+          .then(() => {
+            setMicStatus("active");
+            console.info("[Stheno] Barge-in microphone is active.");
+          })
+          .catch((error) => {
+            setMicStatus("error");
+            console.warn(
+              "[Stheno] Could not start barge-in microphone:",
+              error
+            );
+          });
       } else if (action.type === "stop_speaking") {
         bargeInActionRef.current?.();
+      } else if (action.type === "reset_chat") {
+        resetChatRef.current?.();
       } else if (action.type === "suppress_partial") {
         suppressedSttWordCountRef.current += action.count;
         sttTranscriptRef.current = "";
@@ -1314,9 +1385,19 @@ export default function App() {
       sttStatus,
       sttPartial: sttTranscript,
       sttError,
+      wsStatus,
+      assistantState,
     };
     void emit(QUICK_MENU_EVENTS.state, payload);
-  }, [micStatus, speech.isSpeaking, sttStatus, sttTranscript, sttError]);
+  }, [
+    micStatus,
+    speech.isSpeaking,
+    sttStatus,
+    sttTranscript,
+    sttError,
+    wsStatus,
+    assistantState,
+  ]);
 
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -1328,29 +1409,33 @@ export default function App() {
           console.warn("[Stheno] Chưa khai báo window:", QUICK_MENU_LABEL);
           return;
         }
-        const mainWin = getCurrentWindow();
-        const [innerPos, scale, monitor] = await Promise.all([
-          mainWin.innerPosition(),
-          mainWin.scaleFactor(),
-          currentMonitor(),
-        ]);
+        try {
+          const mainWin = getCurrentWindow();
+          const [innerPos, scale] = await Promise.all([
+            mainWin.innerPosition(),
+            mainWin.scaleFactor(),
+          ]);
+          let x = Math.round(innerPos.x + clientX * scale);
+          let y = Math.round(innerPos.y + clientY * scale);
+          const monitor = await currentMonitor();
 
-        let x = Math.round(innerPos.x + clientX * scale);
-        let y = Math.round(innerPos.y + clientY * scale);
+          if (monitor) {
+            const pad = Math.round(8 * scale);
+            const popupW = Math.round(QUICK_MENU_WIN_W * scale);
+            const popupH = Math.round(QUICK_MENU_EST_H * scale);
+            const minX = monitor.position.x + pad;
+            const minY = monitor.position.y + pad;
+            const maxX = monitor.position.x + monitor.size.width - popupW - pad;
+            const maxY = monitor.position.y + monitor.size.height - popupH - pad;
+            x = Math.max(minX, Math.min(x, Math.max(minX, maxX)));
+            y = Math.max(minY, Math.min(y, Math.max(minY, maxY)));
+          }
 
-        if (monitor) {
-          const pad = Math.round(8 * scale);
-          const popupW = Math.round(QUICK_MENU_WIN_W * scale);
-          const popupH = Math.round(QUICK_MENU_EST_H * scale);
-          const minX = monitor.position.x + pad;
-          const minY = monitor.position.y + pad;
-          const maxX = monitor.position.x + monitor.size.width - popupW - pad;
-          const maxY = monitor.position.y + monitor.size.height - popupH - pad;
-          x = Math.max(minX, Math.min(x, Math.max(minX, maxX)));
-          y = Math.max(minY, Math.min(y, Math.max(minY, maxY)));
+          await popup.setPosition(new PhysicalPosition(x, y));
+        } catch (err) {
+          console.warn("[Stheno] Không thể định vị cửa sổ quick-menu:", err);
         }
 
-        await popup.setPosition(new PhysicalPosition(x, y));
         await popup.show();
         await popup.setFocus();
         await emit(QUICK_MENU_EVENTS.opened);
@@ -1443,7 +1528,7 @@ export default function App() {
         ref={canvasHostRef}
         className="stheno-canvas-host stheno-enter-hidden"
         onPointerDown={handleDragStart}
-        onContextMenu={handleContextMenu}
+        onContextMenuCapture={handleContextMenu}
         style={{
           position: "absolute",
           inset: 0,
@@ -1496,6 +1581,17 @@ export default function App() {
               />
             </svg>
           ))}
+        </div>
+        <div
+          ref={thinkingElRef}
+          className="stheno-thinking"
+          data-active="false"
+          style={{ opacity: 0, visibility: "hidden" }}
+          aria-hidden="true"
+        >
+          <span className="stheno-thinking-dot" />
+          <span className="stheno-thinking-dot" />
+          <span className="stheno-thinking-dot" />
         </div>
       </div>
 

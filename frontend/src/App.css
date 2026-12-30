@@ -823,3 +823,78 @@ body,
     transform-origin: 50% 18%;
     transform: translateY(var(--stheno-vfx-shift-y, 0px)) scale(var(--stheno-vfx-scale, 1));
 }
+
+.stheno-thinking {
+    position: absolute;
+    left: 68%;
+    top: calc(11% + var(--stheno-zoom-head-delta, 0px));
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 14px;
+    border-radius: 999px;
+    background: rgba(20, 24, 36, 0.86);
+    border: 1.5px solid rgba(196, 181, 253, 0.72);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 12px rgba(167, 139, 250, 0.25);
+    transform: translate(-50%, -50%) scale(var(--stheno-zoom-scale, 1));
+    transform-origin: center bottom;
+    pointer-events: none;
+}
+
+.stheno-thinking::before,
+.stheno-thinking::after {
+    content: "";
+    position: absolute;
+    border-radius: 50%;
+    background: rgba(20, 24, 36, 0.86);
+    border: 1.5px solid rgba(196, 181, 253, 0.65);
+}
+
+.stheno-thinking::before {
+    width: 9px;
+    height: 9px;
+    left: 6px;
+    bottom: -11px;
+}
+
+.stheno-thinking::after {
+    width: 5px;
+    height: 5px;
+    left: -2px;
+    bottom: -19px;
+}
+
+.stheno-thinking-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #e9d5ff;
+    opacity: 0.45;
+}
+
+.stheno-thinking[data-active="true"] .stheno-thinking-dot {
+    animation: stheno-think-bounce 1.15s ease-in-out infinite;
+}
+
+.stheno-thinking[data-active="true"] .stheno-thinking-dot:nth-child(2) {
+    animation-delay: 0.16s;
+}
+
+.stheno-thinking[data-active="true"] .stheno-thinking-dot:nth-child(3) {
+    animation-delay: 0.32s;
+}
+
+@keyframes stheno-think-bounce {
+
+    0%,
+    60%,
+    100% {
+        transform: translateY(0);
+        opacity: 0.45;
+    }
+
+    30% {
+        transform: translateY(-5px);
+        opacity: 1;
+    }
+}

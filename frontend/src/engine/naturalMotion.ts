@@ -6,6 +6,7 @@ import {
     type IdleVfxEvent,
 } from "./idleDirector";
 import { bindCtrlWheelZoom, createZoomController } from "./zoomController";
+import type { AssistantState } from "../types/quickMenu";
 
 interface CoreModelLike {
     getParameterCount?: () => number;
@@ -15,6 +16,9 @@ interface CoreModelLike {
     getParameterValueByIndex?: (index: number) => number;
     setParameterValueByIndex?: (index: number, value: number) => void;
     setParameterValueById?: (id: string, value: number) => void;
+    getPartCount?: () => number;
+    getPartId?: (index: number) => unknown;
+    setPartOpacityByIndex?: (index: number, opacity: number) => void;
     update?: () => void;
 }
 
@@ -36,6 +40,8 @@ export interface NaturalMotionOptions {
     onDizzyChange?: (active: boolean) => void;
     /** Giá trị 0..1 để cập nhật opacity vòng sao trực tiếp trên DOM (tránh re-render React) */
     onDizzyProgress?: (level: number) => void;
+    /** Giá trị 0..1 để hiện/ẩn dấu ba chấm suy nghĩ (...) trực tiếp trên DOM */
+    onThinkingProgress?: (level: number) => void;
     onHeadpatChange?: (active: boolean) => void;
     /** Gọi khi bật/tắt trạng thái dỗi (side: phía bị chọt -1 = trái, 1 = phải) */
     onAngryChange?: (active: boolean, side: -1 | 1) => void;
@@ -66,6 +72,7 @@ export interface NaturalMotionController {
     wakeUp: () => void;
     getIdleState: () => IdleDirectorState;
     triggerBlink: (double?: boolean) => void;
+    setAssistantState: (state: AssistantState) => void;
     getParameterIds: () => string[];
     destroy: () => void;
     setZoom: (scale: number, immediate?: boolean) => void;
@@ -117,6 +124,10 @@ const PARAM_ALIASES = {
     blush: ["lianhong"],
     wideEyes: ["zhengdayanjing"],
     puffyCheeks: ["Param42"],
+    whiteEyes: ["biaoqing2"],
+    tongueOut: ["Param40"],
+    mouthSurprise: ["biaoqingzui1"],
+    mouthCaret: ["biaoqingzui2"],
 } as const;
 
 type LogicalParam = keyof typeof PARAM_ALIASES;
@@ -152,6 +163,7 @@ export function attachNaturalMotion(
     const core = internal?.coreModel;
     const onDizzyChange = options?.onDizzyChange;
     const onDizzyProgress = options?.onDizzyProgress;
+    const onThinkingProgress = options?.onThinkingProgress;
     const onHeadpatChange = options?.onHeadpatChange;
     const onAngryChange = options?.onAngryChange;
     const onAngryPulse = options?.onAngryPulse;
@@ -163,6 +175,7 @@ export function attachNaturalMotion(
     const unbindZoomInput = bindCtrlWheelZoom(zoom);
 
     let lastReportedZoom = -1;
+    let lastThinkingProgressSent = -1;
     let lastProgressSent = -1;
     let headpatActiveReported = false;
     let headpatStartedAt = -Infinity;
@@ -210,6 +223,25 @@ export function attachNaturalMotion(
     const parameterIds = Array.from(paramMap.keys());
     console.info(`[Stheno] Tìm thấy ${parameterIds.length} parameter:`, parameterIds);
     console.info("[Stheno] Mapped:", mappedSummary);
+    let mouthPartIndex: number | null = null;
+    if (core?.getPartCount && core.getPartId) {
+        const partCount = core.getPartCount();
+        for (let i = 0; i < partCount; i++) {
+            const id = extractIdString(core.getPartId(i));
+            if (id === "PARTS_01_MOUTH_001") {
+                mouthPartIndex = i;
+                break;
+            }
+        }
+    }
+    console.info("[Stheno] Mouth part PARTS_01_MOUTH_001 index:", mouthPartIndex);
+
+    const writeMouthPartOpacity = (opacity: number) => {
+        if (!core?.setPartOpacityByIndex || mouthPartIndex === null || !Number.isFinite(opacity)) {
+            return;
+        }
+        core.setPartOpacityByIndex(mouthPartIndex, clamp(opacity, 0, 1));
+    };
 
     const writeBinding = (key: LogicalParam, value: number) => {
         if (!core || !Number.isFinite(value)) return;
@@ -232,6 +264,13 @@ export function attachNaturalMotion(
         const binding = bindings[key];
         if (!binding || !Number.isFinite(amount)) return;
         writeBinding(key, binding.max * clamp(amount, 0, 1));
+    };
+
+    // Dùng cho param bật/tắt có min = -1 (như biaoqing2) để amount = 0 trả đúng về -1
+    const writeRange01 = (key: LogicalParam, amount: number) => {
+        const binding = bindings[key];
+        if (!binding || !Number.isFinite(amount)) return;
+        writeBinding(key, lerp(binding.min, binding.max, clamp(amount, 0, 1)));
     };
 
     // Trạng thái điều khiển
@@ -312,6 +351,13 @@ export function attachNaturalMotion(
     let beforeCount = 0;
     let lastAdvanceAt = performance.now();
 
+    // Trạng thái AI: đang nghĩ (thinking) & mặt đơ mất kết nối (disconnected)
+    let assistantState: AssistantState = "idle";
+    let thinkAmount = 0;
+    let thinkPhase = 0;
+    let blankAmount = 0;
+    let blankPhase = 0;
+
     const triggerWakePulse = (strength = 1) => {
         wakeReact = Math.max(wakeReact, clamp(strength, 0.35, 1));
         hopVel = Math.min(hopVel, -115 * strength);
@@ -334,8 +380,26 @@ export function attachNaturalMotion(
         const poutLeanDeg =
             (awayDir * 2.1 + Math.sin(poutPhase * 5.2) * 0.55) * poutNorm * (1 - dizzyNorm);
 
+        const statePrio = clamp(
+            1 - Math.max(patAmount, dizzyNorm, poutNorm, pokeReact, wakeReact, dragShakePreview),
+            0,
+            1
+        );
+        const thinkNorm = clamp(thinkAmount, 0, 1) * statePrio;
+        const blankNorm = clamp(blankAmount, 0, 1) * statePrio * (1 - thinkNorm);
+        const thinkRollDeg = (2.0 + Math.sin(thinkPhase * 1.0) * 1.0) * thinkNorm;
+        const blankRollDeg = -1.8 * blankNorm;
+        const blankSlumpY = 4.5 * blankNorm;
+
         const totalDeg = clamp(
-            patLeanDeg + dragLeanDeg + shakePreviewDeg + dizzySwayDeg + poutLeanDeg + curIdleRollDeg,
+            patLeanDeg +
+            dragLeanDeg +
+            shakePreviewDeg +
+            dizzySwayDeg +
+            poutLeanDeg +
+            curIdleRollDeg +
+            thinkRollDeg +
+            blankRollDeg,
             -MAX_TOTAL_LEAN_DEG,
             MAX_TOTAL_LEAN_DEG
         );
@@ -369,7 +433,7 @@ export function attachNaturalMotion(
             pivotOffset * (1 - Math.cos(theta)) +
             pivotOffset * -squashPos +
             dizzyBobY +
-            (hopPos + curSlumpY) * zoomScale;
+            (hopPos + curSlumpY + blankSlumpY) * zoomScale;
     };
 
     const advanceState = () => {
@@ -402,6 +466,8 @@ export function attachNaturalMotion(
             poutTimeLeft <= 0 &&
             poutAmount < 0.08 &&
             pokeReact < 0.08 &&
+            thinkAmount < 0.08 &&
+            blankAmount < 0.08 &&
             !isBusyTalking;
         curIdlePose = idleDirector.update(dt, canRunIdle, idleEnabled);
         if (curIdlePose.hopImpulse !== 0) {
@@ -490,8 +556,35 @@ export function attachNaturalMotion(
         }
 
         // 6. Nhịp thở (nối mượt với nhịp thở ngáp/vươn vai/hắt xì/thở dài/ngủ gật)
+        // Blend trạng thái AI (tự nhả khi đang nói hoặc có tương tác vật lý)
+        const thinkTarget = assistantState === "thinking" && !isBusyTalking ? 1 : 0;
+        const blankTarget = assistantState === "disconnected" && !isBusyTalking ? 1 : 0;
+        thinkAmount = damp(thinkAmount, thinkTarget, thinkTarget ? 7.0 : 5.0, dt);
+        blankAmount = damp(blankAmount, blankTarget, blankTarget ? 6.0 : 4.2, dt);
+        if (thinkAmount > 0.01) thinkPhase += dt;
+        if (blankAmount > 0.01) blankPhase += dt;
+
+        const statePriority = clamp(
+            1 - Math.max(patAmount, dizzyNorm, poutNorm, pokeReact, wakeReact, dragShakePreview),
+            0,
+            1
+        );
+        const thinkW = clamp(thinkAmount, 0, 1) * statePriority;
+        const blankW = clamp(blankAmount, 0, 1) * statePriority * (1 - thinkW);
+        if (
+            Math.abs(thinkW - lastThinkingProgressSent) > 0.01 ||
+            (thinkW === 0 && lastThinkingProgressSent !== 0)
+        ) {
+            lastThinkingProgressSent = thinkW;
+            onThinkingProgress?.(thinkW);
+        }
+
         const baseBreathWave = idleEnabled ? (Math.sin(elapsed * 1.55) + 1) * 0.5 : 0.5;
-        const targetBreath = lerp(baseBreathWave, curIdlePose.breathTarget, curIdlePose.breathMix);
+        const targetBreath = lerp(
+            lerp(baseBreathWave, curIdlePose.breathTarget, curIdlePose.breathMix),
+            0.35 + Math.sin(blankPhase * 0.7) * 0.06,
+            blankW
+        );
         curBreath = damp(curBreath, targetBreath, 7.5, dt);
         curSlumpY = damp(curSlumpY, curIdlePose.slumpY, 4.5, dt);
         curIdleRollDeg = damp(curIdleRollDeg, curIdlePose.bodyRollDeg, 4.8, dt);
@@ -551,6 +644,8 @@ export function attachNaturalMotion(
             patAmount < 0.2 &&
             dizzyNorm < 0.1 &&
             poutNorm < 0.1 &&
+            thinkW < 0.1 &&
+            blankW < 0.1 &&
             curIdlePose.blend < 0.15
         ) {
             saccadeTimer -= dt;
@@ -573,6 +668,8 @@ export function attachNaturalMotion(
             patAmount * 0.78 -
             dizzyNorm * 0.9 -
             poutNorm * 0.82 -
+            thinkW * 0.98 -
+            blankW * 0.98 -
             curIdlePose.gazeSuppress,
             0,
             1
@@ -606,6 +703,13 @@ export function attachNaturalMotion(
         const poutAngleY = (-4.0 + Math.sin(poutPhase * 6.0) * 1.4) * poutNorm;
         const poutAngleZ = HEAD_TILT_SIGN * awayDir * 9 * poutNorm;
 
+        // Thinking: nghiêng đầu, hơi xoay & ngẩng nhẹ | Disconnected: gục nhẹ, nghiêng đơ
+        const thinkAngleX = HEAD_TURN_SIGN * (11.5 + Math.sin(thinkPhase * 0.85) * 3.0) * thinkW;
+        const thinkAngleY = (8.5 + Math.sin(thinkPhase * 1.25) * 2.0) * thinkW;
+        const thinkAngleZ = HEAD_TILT_SIGN * (15.5 + Math.sin(thinkPhase * 1.05) * 2.2) * thinkW;
+        const blankAngleY = -5.5 * blankW;
+        const blankAngleZ = HEAD_TILT_SIGN * (-4.5 + Math.sin(blankPhase * 0.55) * 0.8) * blankW;
+
         const targetAngleX =
             idleAngleX * (pointerActive ? 0.45 : 1) * gazeWeight +
             lookX * 28 +
@@ -614,6 +718,7 @@ export function attachNaturalMotion(
             dizzyAngleX +
             pokeAngleX +
             poutAngleX +
+            thinkAngleX +
             curIdlePose.angleX;
         const targetAngleY =
             idleAngleY * (pointerActive ? 0.45 : 1) * gazeWeight +
@@ -623,6 +728,8 @@ export function attachNaturalMotion(
             dizzyAngleY +
             pokeAngleY +
             poutAngleY +
+            thinkAngleY +
+            blankAngleY +
             curIdlePose.angleY;
         const targetAngleZ =
             idleAngleZ * gazeWeight +
@@ -632,23 +739,30 @@ export function attachNaturalMotion(
             dizzyAngleZ +
             pokeAngleZ +
             poutAngleZ +
+            thinkAngleZ +
+            blankAngleZ +
             curIdlePose.angleZ;
 
+        const bodyIdleScale = 1 - blankW * 0.88;
         const targetBodyX =
-            idleBodyX +
+            idleBodyX * bodyIdleScale +
             lookX * 14 +
             patBodyLean * 6 * patAmount +
             dragSpringPos * 6 +
             awayDir * 5 * poutNorm +
+            3.2 * thinkW +
             curIdlePose.bodyX;
-        const targetBodyY = idleBodyY + lookY * 5.5 + curIdlePose.bodyY;
+        const targetBodyY =
+            idleBodyY * bodyIdleScale + lookY * 5.5 - 1.5 * blankW + curIdlePose.bodyY;
         const targetBodyZ =
-            idleBodyZ +
+            idleBodyZ * bodyIdleScale +
             lookX * -5.5 +
             patBodyLean * 7 * patAmount +
             dragSpringPos * 8 +
             Math.sin(dizzyPhase * 3.1) * 7 * dizzyNorm +
             awayDir * 6 * poutNorm +
+            (5.0 + Math.sin(thinkPhase * 0.9) * 1.0) * thinkW -
+            2.5 * blankW +
             curIdlePose.bodyZ;
 
         const baseEyeX = pointerActive ? lookX * 1.15 : saccadeTargetX - idleAngleX * 0.015;
@@ -659,8 +773,12 @@ export function attachNaturalMotion(
         );
         const eyeWithIdleX = baseEyeX + curIdlePose.eyeBallX;
         const eyeWithIdleY = baseEyeY + curIdlePose.eyeBallY;
-        const eyeWithPoutX = lerp(eyeWithIdleX, awayDir * 0.72, poutNorm);
-        const eyeWithPoutY = lerp(eyeWithIdleY, 0.14, poutNorm * 0.7);
+        const thinkEyeX = 0.72 + Math.sin(thinkPhase * 0.75) * 0.14;
+        const thinkEyeY = 0.68 + Math.cos(thinkPhase * 0.9) * 0.08;
+        const eyeWithStateX = lerp(lerp(eyeWithIdleX, thinkEyeX, thinkW), 0, blankW);
+        const eyeWithStateY = lerp(lerp(eyeWithIdleY, thinkEyeY, thinkW), -0.05, blankW);
+        const eyeWithPoutX = lerp(eyeWithStateX, awayDir * 0.72, poutNorm);
+        const eyeWithPoutY = lerp(eyeWithStateY, 0.14, poutNorm * 0.7);
         const spinX = Math.cos(dizzyPhase * 11.5) * 0.92;
         const spinY = Math.sin(dizzyPhase * 11.5) * 0.92;
         const targetEyeX = lerp(eyeWithPoutX, spinX, dizzyNorm);
@@ -675,11 +793,15 @@ export function attachNaturalMotion(
             0.28 * poutNorm;
         const targetBrowLY =
             baseBrowY +
-            curIdlePose.browLY +
+            curIdlePose.browLY -
+            0.42 * thinkW -
+            0.30 * blankW +
             (-0.22 + Math.sin(dizzyPhase * 4.8) * 0.26) * dizzyNorm;
         const targetBrowRY =
             baseBrowY +
             curIdlePose.browRY +
+            0.34 * thinkW -
+            0.30 * blankW +
             (-0.22 - Math.sin(dizzyPhase * 4.8) * 0.26) * dizzyNorm;
 
         const activeEnergy = Math.max(
@@ -689,6 +811,8 @@ export function attachNaturalMotion(
             pokeWide,
             wakeWide,
             poutNorm,
+            thinkW * 0.85,
+            blankW * 0.7,
             curIdlePose.blend * 0.65
         );
         const angleRate = lerp(5.5, 16.5, activeEnergy);
@@ -708,7 +832,11 @@ export function attachNaturalMotion(
 
         // 10. Chớp mắt tự nhiên
         if (
-            (patAmount > 0.25 || dizzyNorm > 0.2 || pokeWide > 0.2 || curIdlePose.eyeOpenMix > 0.55) &&
+            (patAmount > 0.25 ||
+                dizzyNorm > 0.2 ||
+                pokeWide > 0.2 ||
+                blankW > 0.25 ||
+                curIdlePose.eyeOpenMix > 0.55) &&
             blinkPhase === "open"
         ) {
             blinkTimer = Math.max(blinkTimer, 1.2);
@@ -793,16 +921,31 @@ export function attachNaturalMotion(
             0,
             1
         );
+        const statePriority = clamp(
+            1 - patAmount - dizzyNorm - poutNorm - pokeWide - wakeWide - shakePanic,
+            0,
+            1
+        );
+        const thinkW = clamp(thinkAmount, 0, 1) * statePriority;
+        const blankW = clamp(blankAmount, 0, 1) * statePriority * (1 - thinkW);
+        const effectiveIdlePriority = idlePriority * (1 - Math.max(thinkW, blankW));
+
         const wideMix = Math.max(
             pokeWide,
             wakeWide * 0.72,
-            curIdlePose.wideEyes * idlePriority
+            curIdlePose.wideEyes * effectiveIdlePriority
         );
 
         const dizzyEyeL = clamp(0.42 + Math.sin(dizzyPhase * 5.2) * 0.24, 0.14, 0.78);
         const dizzyEyeR = clamp(0.46 + Math.sin(dizzyPhase * 5.2 + 2.1) * 0.26, 0.14, 0.78);
-        let eyeL = lerp(blinkValue, curIdlePose.eyeOpen, curIdlePose.eyeOpenMix * idlePriority);
-        let eyeR = lerp(blinkValue, curIdlePose.eyeOpen, curIdlePose.eyeOpenMix * idlePriority);
+        let eyeL = lerp(blinkValue, curIdlePose.eyeOpen, curIdlePose.eyeOpenMix * effectiveIdlePriority);
+        let eyeR = lerp(blinkValue, curIdlePose.eyeOpen, curIdlePose.eyeOpenMix * effectiveIdlePriority);
+
+        // Thinking: hơi nheo suy tư (vẫn chớp mắt) | Disconnected: mí sụp lệch nhau kiểu đơ hài hài
+        eyeL = lerp(eyeL, eyeL * 0.56, thinkW);
+        eyeR = lerp(eyeR, eyeR * 0.64, thinkW);
+        eyeL = lerp(eyeL, 0.92, blankW);
+        eyeR = lerp(eyeR, 0.92, blankW);
 
         eyeL = lerp(eyeL, 0.12, shakePanic);
         eyeR = lerp(eyeR, 0.12, shakePanic);
@@ -821,9 +964,9 @@ export function attachNaturalMotion(
         const eyeLOpen = lerp(eyeL, PAT_EYE_OPEN_TARGET, patEyeMix);
         const eyeROpen = lerp(eyeR, PAT_EYE_OPEN_TARGET, patEyeMix);
 
-        const baseSmile = Math.max(patAmount * 1.25, curIdlePose.eyeSmile * idlePriority);
+        const baseSmile = Math.max(patAmount * 1.25, curIdlePose.eyeSmile * effectiveIdlePriority);
         const smileBlend = clamp(
-            baseSmile * (1 - dizzyNorm * 0.6) * (1 - poutNorm * 0.85),
+            baseSmile * (1 - dizzyNorm * 0.6) * (1 - poutNorm * 0.85) * (1 - thinkW) * (1 - blankW),
             0,
             1
         );
@@ -832,11 +975,12 @@ export function attachNaturalMotion(
         const neutralMouthForm = lerp(
             0.12,
             curIdlePose.mouthForm,
-            curIdlePose.mouthFormMix * idlePriority
+            curIdlePose.mouthFormMix * effectiveIdlePriority
         );
+        const stateMouthForm = lerp(lerp(neutralMouthForm, -0.48, thinkW), -0.1, blankW);
         const baseMouthForm = isTalking
             ? Math.max(0.25, patAmount * 0.9)
-            : lerp(neutralMouthForm, 1.0, patAmount);
+            : lerp(stateMouthForm, 1.0, patAmount);
         const poutMouthForm = lerp(baseMouthForm, -0.68, poutNorm * (isTalking ? 0.35 : 1));
         const pokeMouthForm = lerp(poutMouthForm, -0.22, pokeWide * (isTalking ? 0.25 : 1));
         const dizzyMouthForm = -0.45 + Math.sin(dizzyPhase * 4.5) * 0.2;
@@ -846,12 +990,13 @@ export function attachNaturalMotion(
             dizzyNorm
         );
 
-        const idleMouthOpen = curIdlePose.mouthOpenY * curIdlePose.mouthOpenMix * idlePriority;
+        const idleMouthOpen = curIdlePose.mouthOpenY * curIdlePose.mouthOpenMix * effectiveIdlePriority;
         const mouthOpenFinal = isTalking
             ? curMouth
             : Math.max(
                 curMouth * (1 - poutNorm),
                 idleMouthOpen,
+                0,
                 clamp(0.2 + Math.sin(dizzyPhase * 6.5) * 0.14, 0.04, 0.38) * dizzyNorm,
                 0.16 * shakePanic,
                 0.34 * pokeWide,
@@ -864,10 +1009,23 @@ export function attachNaturalMotion(
             shakePanic * 0.35,
             poutNorm * 0.55,
             pokeWide * 0.32,
-            curIdlePose.blush * idlePriority
+            curIdlePose.blush * effectiveIdlePriority
         );
-        const browAngle = clamp(
-            curIdlePose.browAngle * idlePriority - 0.55 * dizzyNorm - 0.65 * poutNorm,
+        const browLAngle = clamp(
+            curIdlePose.browAngle * effectiveIdlePriority -
+            0.48 * thinkW -
+            0.20 * blankW -
+            0.55 * dizzyNorm -
+            0.65 * poutNorm,
+            -1,
+            1
+        );
+        const browRAngle = clamp(
+            curIdlePose.browAngle * effectiveIdlePriority +
+            0.28 * thinkW -
+            0.20 * blankW -
+            0.55 * dizzyNorm -
+            0.65 * poutNorm,
             -1,
             1
         );
@@ -879,8 +1037,15 @@ export function attachNaturalMotion(
         writeNormalized01("blush", effectiveBlush);
         writeNormalized01("wideEyes", wideMix);
         writeNormalized01("puffyCheeks", poutNorm * (1 - dizzyNorm * 0.7));
-        if (bindings.browLAngle) writeBinding("browLAngle", browAngle);
-        if (bindings.browRAngle) writeBinding("browRAngle", browAngle);
+        writeRange01("whiteEyes", blankW);
+
+        const caretW = isTalking ? 0 : blankW;
+        writeRange01("tongueOut", 0);
+        writeRange01("mouthSurprise", 0);
+        writeRange01("mouthCaret", caretW);
+        writeMouthPartOpacity(1 - caretW);
+        if (bindings.browLAngle) writeBinding("browLAngle", browLAngle);
+        if (bindings.browRAngle) writeBinding("browRAngle", browRAngle);
         writeBinding("mouthOpenY", mouthOpenFinal);
         writeBinding("mouthForm", mouthForm);
     };
@@ -1051,6 +1216,13 @@ export function attachNaturalMotion(
             pendingDoubleBlink = double;
             blinkPhase = "closing";
         },
+        setAssistantState(state: AssistantState) {
+            if (state === assistantState) return;
+            assistantState = state;
+            if (state === "thinking" || state === "disconnected") {
+                idleDirector.notifyInteraction();
+            }
+        },
         getParameterIds() {
             return parameterIds;
         },
@@ -1061,6 +1233,11 @@ export function attachNaturalMotion(
             idleDirector.destroy();
             unbindZoomInput();
             zoom.destroy();
+            if (lastThinkingProgressSent !== 0) {
+                lastThinkingProgressSent = 0;
+                onThinkingProgress?.(0);
+            }
+            writeMouthPartOpacity(1);
             if (headpatActiveReported) {
                 headpatActiveReported = false;
                 onHeadpatChange?.(false);

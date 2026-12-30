@@ -21,13 +21,31 @@ export interface QuickMenuSnapshot {
     sttStatus: SttStatus;
     sttPartial: string;
     sttError: string;
+    wsStatus: WsStatus;
+    assistantState: AssistantState;
 }
 
 export type QuickMenuAction =
     | { type: "toggle_mic" }
     | { type: "stop_speaking" }
     | { type: "send_chat"; text: string }
+    | { type: "reset_chat" }
     | { type: "suppress_partial"; count: number };
+
+export type WsStatus =
+    | "disabled"
+    | "connecting"
+    | "connected"
+    | "disconnected";
+
+export type AssistantState =
+    | "standalone"
+    | "connecting"
+    | "idle"
+    | "listening"
+    | "thinking"
+    | "speaking"
+    | "disconnected";
 
 export function splitTranscriptWords(text: string): string[] {
     return text.trim().split(/\s+/).filter(Boolean);

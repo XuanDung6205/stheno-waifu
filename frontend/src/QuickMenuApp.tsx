@@ -19,6 +19,8 @@ import {
     type QuickMenuAction,
     type QuickMenuSnapshot,
 } from "./types/quickMenu";
+import { AssistantState } from "./types/quickMenu";
+
 
 const pillBtnStyle: CSSProperties = {
     border: "1px solid rgba(255, 255, 255, 0.25)",
@@ -38,6 +40,21 @@ const INITIAL_SNAPSHOT: QuickMenuSnapshot = {
     sttStatus: "idle",
     sttPartial: "",
     sttError: "",
+    wsStatus: "connecting",
+    assistantState: "connecting",
+};
+
+const STATUS_META: Record<
+    AssistantState,
+    { label: string; color: string }
+> = {
+    standalone: { label: "Pet mode", color: "#94a3b8" },
+    connecting: { label: "Đang kết nối...", color: "#fbbf24" },
+    idle: { label: "Sẵn sàng", color: "#34d399" },
+    listening: { label: "Đang nghe...", color: "#38bdf8" },
+    thinking: { label: "Đang nghĩ...", color: "#c084fc" },
+    speaking: { label: "Đang nói...", color: "#34d399" },
+    disconnected: { label: "Mất kết nối WS", color: "#f87171" },
 };
 
 export default function QuickMenuApp() {
@@ -192,7 +209,26 @@ export default function QuickMenuApp() {
         sendQuickChat();
     };
 
-    const { micStatus, isSpeaking, sttError } = snapshot;
+    const { micStatus, isSpeaking, sttError, wsStatus, assistantState } = snapshot;
+    const statusMeta = STATUS_META[assistantState];
+    const micColor =
+        micStatus === "active"
+            ? "#34d399"
+            : micStatus === "waiting"
+                ? "#fbbf24"
+                : micStatus === "error"
+                    ? "#f87171"
+                    : "#94a3b8";
+    const micTitle =
+        assistantState === "standalone"
+            ? "Mic chỉ dùng khi bật AI backend"
+            : micStatus === "active"
+                ? "Mic đang bật (bấm để tắt)"
+                : micStatus === "waiting"
+                    ? "Mic đang khởi động..."
+                    : micStatus === "error"
+                        ? "Lỗi mic (bấm để thử lại)"
+                        : "Mic đang tắt (bấm để bật)";
 
     return (
         <div style={{ padding: QUICK_MENU_PAD, boxSizing: "border-box" }}>
@@ -210,45 +246,61 @@ export default function QuickMenuApp() {
                     color: "#f4f6fb",
                     fontSize: 12,
                     boxSizing: "border-box",
+                    fontFamily: '"Segoe UI", system-ui, sans-serif'
                 }}
             >
-                <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+                <div
+                    aria-label={`Trạng thái trợ lý: ${statusMeta.label}`}
+                    style={{ display: "flex", gap: 6, marginBottom: 10 }}
+                >
                     <button
                         type="button"
+                        title={micTitle}
+                        disabled={assistantState === "standalone"}
                         onClick={() => sendAction({ type: "toggle_mic" })}
                         style={{
                             ...pillBtnStyle,
-                            flex: 1,
+                            position: "relative",
+                            width: 38,
+                            height: 30,
+                            padding: 0,
+                            borderRadius: 8,
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
-                            gap: 6,
-                            borderRadius: 8,
-                            padding: "6px 8px",
+                            opacity: assistantState === "standalone" ? 0.45 : 1,
+                            cursor: assistantState === "standalone" ? "not-allowed" : "pointer",
                         }}
                     >
+                        <svg
+                            width="15"
+                            height="15"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                        >
+                            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                            <line x1="12" y1="19" x2="12" y2="22" />
+                            {micStatus === "off" && (
+                                <line x1="3" y1="3" x2="21" y2="21" stroke="#f87171" />
+                            )}
+                        </svg>
                         <span
                             style={{
-                                width: 8,
-                                height: 8,
+                                position: "absolute",
+                                top: 4,
+                                right: 4,
+                                width: 6,
+                                height: 6,
                                 borderRadius: "50%",
-                                background:
-                                    micStatus === "active"
-                                        ? "#34d399"
-                                        : micStatus === "waiting"
-                                            ? "#fbbf24"
-                                            : micStatus === "error"
-                                                ? "#f87171"
-                                                : "#94a3b8",
+                                background: micColor,
+                                boxShadow: `0 0 4px ${micColor}`,
                             }}
                         />
-                        {micStatus === "active"
-                            ? "Mic: Bật"
-                            : micStatus === "waiting"
-                                ? "Mic: Chờ chạm"
-                                : micStatus === "error"
-                                    ? "Mic: Lỗi"
-                                    : "Mic: Tắt"}
                     </button>
 
                     <button
@@ -259,12 +311,34 @@ export default function QuickMenuApp() {
                         }}
                         style={{
                             ...pillBtnStyle,
+                            flex: 1,
                             borderRadius: 8,
-                            padding: "6px 10px",
+                            padding: "6px 8px",
                             opacity: isSpeaking ? 1 : 0.65,
                         }}
                     >
                         Dừng nói
+                    </button>
+
+                    <button
+                        type="button"
+                        title="Cuộc trò chuyện mới"
+                        disabled={wsStatus !== "connected"}
+                        onClick={() => {
+                            setDraft("");
+                            setSttPartial("");
+                            sttPartialRef.current = "";
+                            sendAction({ type: "reset_chat" });
+                        }}
+                        style={{
+                            ...pillBtnStyle,
+                            borderRadius: 8,
+                            padding: "6px 10px",
+                            opacity: wsStatus === "connected" ? 1 : 0.45,
+                            cursor: wsStatus === "connected" ? "pointer" : "not-allowed",
+                        }}
+                    >
+                        ↻ Mới
                     </button>
                 </div>
 
@@ -356,27 +430,56 @@ export default function QuickMenuApp() {
                 <div
                     style={{
                         display: "flex",
-                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
                         marginTop: 8,
                         paddingTop: 6,
                         borderTop: "1px solid rgba(255, 255, 255, 0.1)",
                     }}
                 >
+                    <span
+                        title={statusMeta.label}
+                        style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 5,
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: 11,
+                            color: "rgba(244, 246, 251, 0.85)",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                        }}
+                    >
+                        <span
+                            style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: "50%",
+                                flexShrink: 0,
+                                background: statusMeta.color,
+                                boxShadow: `0 0 5px ${statusMeta.color}`,
+                            }}
+                        />
+                        {statusMeta.label}
+                    </span>
                     <button
                         type="button"
                         onClick={() => void openSettings()}
-                        title="Mở cài đặt"
+                        title="Cài đặt"
                         aria-label="Mở cài đặt"
                         style={{
                             background: "transparent",
                             border: "none",
-                            color: "rgba(244, 246, 251, 0.7)",
+                            color: "rgba(244, 246, 251, 0.75)",
                             fontSize: 11,
                             cursor: "pointer",
                             padding: 0,
+                            whiteSpace: "nowrap",
                         }}
                     >
-                        ⚙ Cài đặt
+                        ⚙
                     </button>
                     <button
                         type="button"
@@ -388,6 +491,7 @@ export default function QuickMenuApp() {
                             fontSize: 11,
                             cursor: "pointer",
                             padding: 0,
+                            whiteSpace: "nowrap",
                         }}
                     >
                         Đóng (Esc)
