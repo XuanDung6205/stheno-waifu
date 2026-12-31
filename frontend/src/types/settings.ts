@@ -67,6 +67,7 @@ export interface SthenoSettings {
     runawayEnabled: boolean;
     dizzyEnabled: boolean;
     vfxEnabled: boolean;
+    musicDanceEnabled: boolean;
 
     // Tab: Hiệu ứng — Entrance
     entranceEnabled: boolean;
@@ -130,6 +131,7 @@ export const DEFAULT_SETTINGS: SthenoSettings = {
     runawayEnabled: true,
     dizzyEnabled: true,
     vfxEnabled: true,
+    musicDanceEnabled: false,
 
     // Hiệu ứng xuất hiện
     entranceEnabled: true,

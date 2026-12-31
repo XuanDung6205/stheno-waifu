@@ -196,6 +196,7 @@ export default function App() {
   const restartSttAfterFinalRef = useRef(false);
   const sttSessionActiveRef = useRef(false);
   const quickMenuReadyRef = useRef(false);
+  const quickMenuLookRef = useRef({ x: 0.55, y: -0.35 });
   const pendingSttFinalsRef = useRef<string[]>([]);
   const emitSttFinalRef = useRef<((text: string) => void) | null>(null);
 
@@ -244,18 +245,7 @@ export default function App() {
     const vfx = vfxRef.current;
     const prev = prevAssistantStateRef.current;
     prevAssistantStateRef.current = assistantState;
-
-    // Sẽ nối vào naturalMotion.ts ở Bước 4
     controllerRef.current?.setAssistantState(assistantState);
-
-    // if (assistantState === "thinking") {
-    //   vfx?.spawnCurious(1);
-    //   const timer = window.setInterval(() => {
-    //     vfx?.spawnCurious(1);
-    //   }, 2200);
-    //   return () => window.clearInterval(timer);
-    // }
-
     if (assistantState === "disconnected" && prev !== "disconnected") {
       vfx?.spawnSigh();
     }
@@ -472,6 +462,15 @@ export default function App() {
       }
     };
 
+    let musicDemoTimer: number | null = null;
+    const stopMusicDemo = () => {
+      if (musicDemoTimer !== null) {
+        window.clearInterval(musicDemoTimer);
+        musicDemoTimer = null;
+      }
+      controllerRef.current?.setMusicBands(null);
+    };
+
     if (viz) {
       (window as unknown as Record<string, unknown>).__sthenoViz = {
         setMode: (mode: VisualizerMode) =>
@@ -494,6 +493,37 @@ export default function App() {
           }, 40);
         },
         stopDemo: stopVizDemo,
+      };
+
+      (window as unknown as Record<string, unknown>).__sthenoMusic = {
+        setEnabled: (enabled: boolean) =>
+          controllerRef.current?.setMusicEnabled(enabled),
+        demo: (bpm = 124) => {
+          stopMusicDemo();
+          const start = performance.now();
+          const beatMs = 60000 / Math.max(60, Math.min(200, bpm));
+          musicDemoTimer = window.setInterval(() => {
+            const now = performance.now();
+            const posInBeat = ((now - start) % beatMs) / beatMs;
+            const kick =
+              posInBeat < 0.22 ? Math.sin((posInBeat / 0.22) * Math.PI) : 0.08;
+            const bands = Array.from({ length: 24 }, (_, i) => {
+              if (i < 5) return Math.min(1, kick * (0.95 - i * 0.08));
+              if (i < 14) {
+                return Math.min(
+                  1,
+                  0.22 + kick * 0.35 + Math.sin(now * 0.008 + i) * 0.08
+                );
+              }
+              return Math.min(1, 0.12 + kick * 0.18);
+            });
+            controllerRef.current?.setMusicBands(bands);
+            if (settingsRef.current.visualizerEnabled) {
+              vizRef.current?.setBands(bands);
+            }
+          }, 25);
+        },
+        stop: stopMusicDemo,
       };
     }
 
@@ -624,6 +654,7 @@ export default function App() {
 
       controller = motionController;
       controllerRef.current = motionController;
+      motionController.setMusicEnabled(settingsRef.current.musicDanceEnabled);
       setMotionReady(true);
 
       stopHeartbeat = startPresenceHeartbeat();
@@ -668,9 +699,11 @@ export default function App() {
         ) => launchEntrance(mode, true, fakeElapsedMs),
       };
 
+      let lastFleeSide: -1 | 1 = 1;
       runaway = createRunawayController({
         pokesWhilePoutingToFlee: 1,
         onFleeStart: (side) => {
+          lastFleeSide = side;
           motionController.setHeadpat(false);
           motionController.triggerPout(5.0, side);
           vfx?.pulseAnger();
@@ -681,6 +714,14 @@ export default function App() {
         },
         onFleeEnd: (stopSpeed) => {
           motionController.notifyDragStop(stopSpeed);
+          if (Math.random() < 0.5) {
+            motionController.triggerBlep(0.95, {
+              wink: true,
+              side: lastFleeSide === 1 ? -1 : 1,
+              tiltDeg: 9.5,
+              overridePout: true,
+            });
+          }
         },
       });
       runawayRef.current = runaway;
@@ -811,7 +852,10 @@ export default function App() {
 
     void listen<number[]>("stheno://audio-bands", (event) => {
       const s = settingsRef.current;
-      if (!s.visualizerEnabled || speechRef.current.isSpeaking) return;
+      if (speechRef.current.isSpeaking) {
+        controllerRef.current?.setMusicBands(null);
+        return;
+      }
       const payload = event.payload;
       if (!Array.isArray(payload)) return;
 
@@ -820,10 +864,12 @@ export default function App() {
         if (payload[i] > maxVal) maxVal = payload[i];
       }
       if (maxVal <= s.audioThreshold) {
-        viz?.setBands(ZERO_BANDS);
+        if (s.visualizerEnabled) viz?.setBands(ZERO_BANDS);
+        controllerRef.current?.setMusicBands(null);
         return;
       }
-      viz?.setBands(payload);
+      if (s.visualizerEnabled) viz?.setBands(payload);
+      controllerRef.current?.setMusicBands(payload);
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenAudio = fn;
@@ -835,6 +881,7 @@ export default function App() {
       setIdleOn(next.idleMotionEnabled);
       disabledIdleByGamingRef.current = false;
       controllerRef.current?.setIdleEnabled(next.idleMotionEnabled);
+      controllerRef.current?.setMusicEnabled(next.musicDanceEnabled);
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenSettings = fn;
@@ -852,6 +899,8 @@ export default function App() {
       viz?.destroy();
       vizRef.current = null;
       delete (window as unknown as Record<string, unknown>).__sthenoViz;
+      stopMusicDemo();
+      delete (window as unknown as Record<string, unknown>).__sthenoMusic;
 
       vfx?.destroy();
       vfxRef.current = null;
@@ -895,6 +944,8 @@ export default function App() {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let disposed = false;
+    let turnActive = false;
+    let pendingChatBlep = false;
 
     const player = new TTSLipSyncPlayer({
       onMouthFrame: (val) => {
@@ -912,11 +963,18 @@ export default function App() {
       onQueueEmpty: () => {
         speechRef.current.finishSpeaking();
         controllerRef.current?.setMouthOpen(null);
+        if (pendingChatBlep) {
+          pendingChatBlep = false;
+          controllerRef.current?.triggerBlep(1.0, { wink: true, tiltDeg: 8 });
+        }
       },
     });
 
+
     const triggerBargeIn = () => {
+      turnActive = false; pendingChatBlep = false;
       setIsThinking(false);
+
       activeTurnId += 1;
       player.stop();
       speechRef.current.interrupt();
@@ -1021,6 +1079,8 @@ export default function App() {
         }
 
         if (msg.type === "barge_in") {
+          turnActive = false;
+          pendingChatBlep = false;
           setIsThinking(false);
           if (typeof msg.turn_id === "number") {
             activeTurnId = Math.max(activeTurnId, msg.turn_id);
@@ -1036,26 +1096,43 @@ export default function App() {
         }
 
         if (msg.type === "turn_start") {
+          turnActive = true;
           setIsThinking(true);
           activeTurnId = msg.turn_id;
           player.stop();
+        } else if (msg.type === "avatar_cmd" && msg.expr === "blep") {
+          if (player.isPlaying || turnActive) {
+            pendingChatBlep = true;
+          } else {
+            controllerRef.current?.triggerBlep(1.0, { wink: true, tiltDeg: 8 });
+          }
         } else if (msg.type === "audio_chunk") {
           player.enqueue({
             turnId: msg.turn_id,
             text: msg.text,
             audioBase64: msg.audio_base64,
           });
-        } else if (msg.type === "done" && !player.isPlaying) {
-          setIsThinking(false);
-          speechRef.current.finishSpeaking();
-          controllerRef.current?.setMouthOpen(null);
+        } else if (msg.type === "done") {
+          turnActive = false;
+          if (!player.isPlaying) {
+            setIsThinking(false);
+            speechRef.current.finishSpeaking();
+            controllerRef.current?.setMouthOpen(null);
+            if (pendingChatBlep) {
+              pendingChatBlep = false;
+              controllerRef.current?.triggerBlep(1.0, { wink: true, tiltDeg: 8 });
+            }
+          }
         } else if (msg.type === "error") {
+          turnActive = false;
+          pendingChatBlep = false;
           setIsThinking(false);
           console.error("[SthenoServer error]", msg.message);
         }
       };
 
       ws.onclose = () => {
+        turnActive = false; pendingChatBlep = false;
         if (!disposed) {
           setWsStatus("disconnected");
           setIsThinking(false);
@@ -1220,6 +1297,7 @@ export default function App() {
       speechRef.current.interrupt();
       controllerRef.current?.setMouthOpen(null);
       setIsThinking(true);
+      turnActive = true; pendingChatBlep = false;
       ws.send(
         JSON.stringify({ type: "chat", turn_id: activeTurnId, message: clean })
       );
@@ -1232,6 +1310,7 @@ export default function App() {
       speechRef.current.interrupt();
       controllerRef.current?.setMouthOpen(null);
       setIsThinking(false);
+      turnActive = false; pendingChatBlep = false;
       const restartStt =
         AI_BACKEND_ENABLED &&
         settingsRef.current.bargeInEnabled &&
@@ -1417,6 +1496,9 @@ export default function App() {
           });
       } else if (action.type === "stop_speaking") {
         bargeInActionRef.current?.();
+      } else if (action.type === "set_typing") {
+        const { x, y } = quickMenuLookRef.current;
+        controllerRef.current?.setTyping(action.typing, x, y);
       } else if (action.type === "reset_chat") {
         resetChatRef.current?.();
       } else if (action.type === "suppress_partial") {
@@ -1456,6 +1538,7 @@ export default function App() {
       cancelled = true;
       emitSttFinalRef.current = null;
       quickMenuReadyRef.current = false;
+      controllerRef.current?.setTyping(false);
       unlistenReady?.();
       unlistenAction?.();
     };
@@ -1514,6 +1597,15 @@ export default function App() {
             x = Math.max(minX, Math.min(x, Math.max(minX, maxX)));
             y = Math.max(minY, Math.min(y, Math.max(minY, maxY)));
           }
+          const headScreenX = innerPos.x + window.innerWidth * 0.5 * scale;
+          const headScreenY = innerPos.y + window.innerHeight * 0.26 * scale;
+          const menuCenterX = x + QUICK_MENU_WIN_W * 0.5 * scale;
+          const menuCenterY = y + QUICK_MENU_EST_H * 0.55 * scale;
+          const safeSpan = Math.max(1, 260 * scale);
+          quickMenuLookRef.current = {
+            x: Math.max(-1, Math.min(1, (menuCenterX - headScreenX) / safeSpan)),
+            y: Math.max(-1, Math.min(1, -(menuCenterY - headScreenY) / safeSpan)),
+          };
 
           await popup.setPosition(new PhysicalPosition(x, y));
         } catch (err) {

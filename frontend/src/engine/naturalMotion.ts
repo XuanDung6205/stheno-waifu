@@ -73,9 +73,15 @@ export interface NaturalMotionController {
     getIdleState: () => IdleDirectorState;
     triggerBlink: (double?: boolean) => void;
     triggerStarEyes: (durationSec?: number) => void;
+    triggerBlep: (
+        durationSec?: number,
+        opts?: { wink?: boolean; side?: -1 | 1; tiltDeg?: number; overridePout?: boolean }
+    ) => void;
+    triggerBeanEyes: (durationSec?: number) => void;
     setMusicEnabled: (enabled: boolean) => void;
     setMusicBands: (bands: ArrayLike<number> | null) => void;
     setAssistantState: (state: AssistantState) => void;
+    setTyping: (active: boolean, targetX?: number, targetY?: number) => void;
     getParameterIds: () => string[];
     destroy: () => void;
     setZoom: (scale: number, immediate?: boolean) => void;
@@ -94,10 +100,12 @@ interface ParamBinding {
 type BlinkPhase = "open" | "closing" | "hold" | "opening" | "doubleGap";
 
 const PAT_EYE_OPEN_TARGET = 0;
+const THINK_BEAN_DELAY_SEC = 1.5; // chờ LLM quá 1.5s thì bật mắt hạt đậu
 
 // Đổi sang -1 nếu rig riêng của model bị đảo chiều so với chuẩn Live2D
 const HEAD_TURN_SIGN = 1;
 const HEAD_TILT_SIGN = 1;
+const TAIL_SWAY_SIGN = 1; // đổi sang -1 nếu muốn đuôi vẫy ngược chiều hiện tại
 
 const BODY_LEAN_MAX_DEG = 2.8;
 const BODY_SHIFT_X_PX = 2;
@@ -118,10 +126,10 @@ const PARAM_ALIASES = {
     eyeROpen: ["ParamEyeROpen", "PARAM_EYE_R_OPEN"],
     eyeLSmile: ["ParamEyeLSmile", "PARAM_EYE_L_SMILE"],
     eyeRSmile: ["ParamEyeRSmile", "PARAM_EYE_R_SMILE"],
-    browLY: ["ParamBrowLY", "PARAM_BROW_L_Y"],
-    browRY: ["ParamBrowRY", "PARAM_BROW_R_Y"],
     browLAngle: ["ParamBrowLAngle", "PARAM_BROW_L_ANGLE"],
     browRAngle: ["ParamBrowRAngle", "PARAM_BROW_R_ANGLE"],
+    browLY: ["ParamBrowLY", "PARAM_BROW_L_Y"],
+    browRY: ["ParamBrowRY", "PARAM_BROW_R_Y"],
     mouthOpenY: ["ParamMouthOpenY", "PARAM_MOUTH_OPEN_Y"],
     mouthForm: ["ParamMouthForm", "PARAM_MOUTH_FORM"],
     blush: ["lianhong"],
@@ -133,9 +141,11 @@ const PARAM_ALIASES = {
     mouthCaret: ["biaoqingzui2"],
     eyeTense: ["biaoqing4"],
     eyeLayer6: ["biaoqing6"], // layer phụ dùng chung cho mắt căng / mắt hạt đậu
+    beanEyes: ["biaoqing3"],
     starEyes: ["biaoqing5"],
     heartEyes: ["biaoqing7"],
     shadow: ["yinxian"],
+    tail: ["Param24"],
 } as const;
 
 type LogicalParam = keyof typeof PARAM_ALIASES;
@@ -190,10 +200,14 @@ export function attachNaturalMotion(
     let angryActiveReported = false;
 
     // Khởi tạo bộ điều phối hoạt ảnh rảnh rỗi
+    let isNappingVfx = false;
     const idleDirector = createIdleDirector({
         napAfterDayMs: 6 * 60 * 1000,
         napAfterNightMs: 3 * 60 * 1000,
-        onVfx: options?.onIdleVfx,
+        onVfx: (ev) => {
+            if (ev.type === "zzz") isNappingVfx = ev.active;
+            options?.onIdleVfx?.(ev);
+        },
     });
 
     // Lưu transform gốc
@@ -311,10 +325,10 @@ export function attachNaturalMotion(
     let curBodyZ = 0;
     let curEyeX = 0;
     let curEyeY = 0;
-    let curBrowLY = 0;
-    let curBrowRY = 0;
     let curMouth = 0;
     let curBreath = 0.5;
+    let curBrowLY = 0;
+    let curBrowRY = 0;
 
     // Hiệu ứng headpat
     let patAmount = 0;
@@ -365,30 +379,51 @@ export function attachNaturalMotion(
     let thinkPhase = 0;
     let blankAmount = 0;
     let blankPhase = 0;
+    let listenAmount = 0;
+    let listenPhase = 0;
+    let typingActive = false;
+    let typingAmount = 0;
+    let typingPhase = 0;
+    let typingTargetX = 0.55;
+    let typingTargetY = -0.35;
     let headpatHoldSec = 0;
     let heartEyeAmount = 0;
     let pokeExprTimeLeft = 0;
     let pokeExprAmount = 0;
     let starEyeTimeLeft = 0;
     let starEyeAmount = 0;
-    // Hiệu ứng nhún nhảy theo nhạc (từ 24 dải tần stheno://audio-bands)
+    let blepTimeLeft = 0;
+    let blepAmount = 0;
+    let blepWink = false;
+    let blepSide: -1 | 1 = 1;
+    let blepTiltDeg = 6;
+    let blepOverridePout = false;
+    let idleBlepTimeLeft = 0;
+    let idleBlepCooldown = randRange(60, 90);
+    let lastPatWhilePoutAt = -Infinity;
+    let pendingReconcileBlep = false;
+    let thinkHoldSec = 0;
+    let beanEyeTimeLeft = 0;
+    let beanEyeAmount = 0;
+    let idleBeanTimeLeft = 0;
+    let idleBeanCooldown = randRange(20, 40);
+    let idleBeanSide: -1 | 1 = 1;
+    let idleBeanPose = 0;
+
+    // Hiệu ứng nghe nhạc & lắc lư nhẹ nhàng (từ 24 dải tần stheno://audio-bands)
     let musicEnabled = true;
     let musicRawBass = 0;
     let musicRawMid = 0;
     let musicRawEnergy = 0;
     let lastMusicInputAt = -Infinity;
     let musicBass = 0;
-    let musicBassAvg = 0;
-    let musicPrevBass = 0;
     let musicEnergy = 0;
-    let lastBeatAt = 0;
-    let musicBeatDir: -1 | 1 = 1;
+    let musicPhase = 0;
     let musicDip = 0;
-    let musicNodPulse = 0;
-    let musicSwayTarget = 0;
     let musicSway = 0;
     let musicDancePrio = 0;
     let musicDanceW = 0;
+    let curTail = 0;
 
     const triggerWakePulse = (strength = 1) => {
         wakeReact = Math.max(wakeReact, clamp(strength, 0.35, 1));
@@ -422,6 +457,16 @@ export function attachNaturalMotion(
         const thinkRollDeg = (2.0 + Math.sin(thinkPhase * 1.0) * 1.0) * thinkNorm;
         const blankRollDeg = -1.8 * blankNorm;
         const blankSlumpY = 4.5 * blankNorm;
+        const musicTransformPrio = clamp(statePrio - Math.max(thinkNorm, blankNorm), 0, 1);
+        const musicRollDeg = musicSway * 1.4 * musicTransformPrio;
+        const musicDropY = musicDip * 3.2 * musicTransformPrio;
+        const listenNorm =
+            clamp(listenAmount, 0, 1) * statePrio * (1 - thinkNorm) * (1 - blankNorm);
+        const typingNorm =
+            clamp(typingAmount, 0, 1) * statePrio * (1 - thinkNorm) * (1 - blankNorm);
+        const listenRollDeg =
+            (-1.0 + Math.sin(listenPhase * 0.9) * 0.35) * listenNorm * (1 - typingNorm);
+        const typingRollDeg = (typingTargetX >= 0 ? 1 : -1) * 1.3 * typingNorm;
 
         const totalDeg = clamp(
             patLeanDeg +
@@ -431,7 +476,10 @@ export function attachNaturalMotion(
             poutLeanDeg +
             curIdleRollDeg +
             thinkRollDeg +
-            blankRollDeg,
+            blankRollDeg +
+            musicRollDeg +
+            listenRollDeg +
+            typingRollDeg,
             -MAX_TOTAL_LEAN_DEG,
             MAX_TOTAL_LEAN_DEG
         );
@@ -465,7 +513,7 @@ export function attachNaturalMotion(
             pivotOffset * (1 - Math.cos(theta)) +
             pivotOffset * -squashPos +
             dizzyBobY +
-            (hopPos + curSlumpY + blankSlumpY) * zoomScale;
+            (hopPos + curSlumpY + blankSlumpY + musicDropY) * zoomScale;
     };
 
     const advanceState = () => {
@@ -501,6 +549,9 @@ export function attachNaturalMotion(
             pokeReact < 0.08 &&
             thinkAmount < 0.08 &&
             blankAmount < 0.08 &&
+            listenAmount < 0.08 &&
+            typingAmount < 0.08 &&
+            musicEnergy < 0.1 &&
             !isBusyTalking;
         curIdlePose = idleDirector.update(dt, canRunIdle, idleEnabled);
         if (curIdlePose.hopImpulse !== 0) {
@@ -569,6 +620,7 @@ export function attachNaturalMotion(
 
         // 5. Dỗi sau khi bị spam-click (xoa đầu giúp nguôi nhanh hơn)
         if (poutTimeLeft > 0) {
+            if (headpatActive) lastPatWhilePoutAt = now;
             const sootheBoost = headpatActive ? 2.4 : 1.0;
             poutTimeLeft = Math.max(0, poutTimeLeft - dt * sootheBoost);
         }
@@ -579,10 +631,20 @@ export function attachNaturalMotion(
             onAngryChange?.(isPouting, poutSide);
             if (wasAngry && !isPouting) {
                 idleDirector.notePoutEnded();
+                if (dizzyNorm < 0.25 && now - lastPatWhilePoutAt < 1500) {
+                    pendingReconcileBlep = true;
+                }
             }
         }
 
-        poutAmount = damp(poutAmount, isPouting ? 1 : 0, isPouting ? 11.0 : 3.4, dt);
+        const hidePoutForTease = blepOverridePout && blepTimeLeft > 0;
+        poutAmount = damp(
+            poutAmount,
+            isPouting && !hidePoutForTease ? 1 : 0,
+            hidePoutForTease ? 9.5 : isPouting ? 11.0 : 4.2,
+            dt
+        );
+
         const poutNorm = clamp(poutAmount, 0, 1);
         if (poutNorm > 0.01) {
             poutPhase += dt;
@@ -616,6 +678,115 @@ export function attachNaturalMotion(
         heartEyeAmount = damp(heartEyeAmount, heartTarget, heartTarget ? 7.5 : 5.5, dt);
         pokeExprAmount = damp(pokeExprAmount, pokeExprTarget, pokeExprTarget ? 18.0 : 9.0, dt);
         starEyeAmount = damp(starEyeAmount, starTarget, starTarget ? 9.0 : 5.0, dt);
+        // Mắt hạt đậu: tự bật khi LLM nghĩ quá THINK_BEAN_DELAY_SEC hoặc lâu lâu đứng hình khi idle
+        const isThinkingNow = assistantState === "thinking" && !isBusyTalking;
+        thinkHoldSec = isThinkingNow ? thinkHoldSec + dt : 0;
+
+        if (beanEyeTimeLeft > 0) {
+            beanEyeTimeLeft = Math.max(0, beanEyeTimeLeft - dt);
+        }
+
+        if (idleBeanTimeLeft > 0) {
+            if (!idleEnabled || !canRunIdle || curIdlePose.blend >= 0.12) {
+                idleBeanTimeLeft = 0;
+            } else {
+                idleBeanTimeLeft = Math.max(0, idleBeanTimeLeft - dt);
+            }
+        } else if (idleEnabled && canRunIdle && curIdlePose.blend < 0.08) {
+            idleBeanCooldown -= dt;
+            if (idleBeanCooldown <= 0) {
+                idleBeanTimeLeft = randRange(2.4, 4.0);
+                idleBeanCooldown = randRange(20, 40);
+                idleBeanSide = Math.random() < 0.5 ? -1 : 1;
+            }
+        }
+
+        const thinkBeanTarget =
+            isThinkingNow &&
+                thinkHoldSec >= THINK_BEAN_DELAY_SEC &&
+                dizzyNorm < 0.2 &&
+                poutNorm < 0.2 &&
+                !headpatActive
+                ? 1
+                : 0;
+        const idleBeanTarget =
+            idleBeanTimeLeft > 0 && idleEnabled && canRunIdle && curIdlePose.blend < 0.12
+                ? 1
+                : 0;
+        const manualBeanTarget =
+            beanEyeTimeLeft > 0 && dizzyNorm < 0.2 && poutNorm < 0.2 && !headpatActive
+                ? 1
+                : 0;
+        const beanTarget = Math.max(thinkBeanTarget, idleBeanTarget, manualBeanTarget);
+
+        beanEyeAmount = damp(beanEyeAmount, beanTarget, beanTarget ? 18.0 : 12.0, dt);
+        idleBeanPose = damp(idleBeanPose, idleBeanTarget, idleBeanTarget ? 7.5 : 4.5, dt);
+
+        // Blep (Param40): chặn khi nói TTS thật, thinking, disconnected, dizzy, nap, hoặc đang ngạc nhiên
+        const isNappingNow =
+            isNappingVfx ||
+            (curIdlePose.blend > 0.12 &&
+                curIdlePose.eyeOpenMix > 0.5 &&
+                curIdlePose.eyeOpen < 0.25);
+        const blepBlockedInState =
+            externalMouth !== null ||
+            assistantState === "thinking" ||
+            assistantState === "disconnected" ||
+            dizzyTimeLeft > 0 ||
+            dizzyNorm > 0.05 ||
+            (!blepOverridePout && pokeExprAmount > 0.05) ||
+            isNappingNow;
+
+        if (blepBlockedInState) {
+            blepTimeLeft = 0;
+            idleBlepTimeLeft = 0;
+            blepOverridePout = false;
+            pendingReconcileBlep = false;
+        } else {
+            if (pendingReconcileBlep && poutTimeLeft <= 0 && poutNorm < 0.35) {
+                pendingReconcileBlep = false;
+                startBlep(0.7, {
+                    wink: false,
+                    side: poutSide,
+                    tiltDeg: 5.5,
+                    overridePout: false,
+                });
+            }
+
+            if (blepTimeLeft > 0) {
+                blepTimeLeft = Math.max(0, blepTimeLeft - dt);
+                if (blepTimeLeft === 0) blepOverridePout = false;
+            }
+
+            if (idleBlepTimeLeft > 0) {
+                if (!idleEnabled || !canRunIdle || curIdlePose.blend >= 0.12) {
+                    idleBlepTimeLeft = 0;
+                } else {
+                    idleBlepTimeLeft = Math.max(0, idleBlepTimeLeft - dt);
+                }
+            } else if (
+                idleEnabled &&
+                canRunIdle &&
+                curIdlePose.blend < 0.08 &&
+                blepTimeLeft <= 0
+                && idleBeanTimeLeft <= 0
+                // Nếu đã thêm beanEyes: thêm `&& idleBeanTimeLeft <= 0` ở đây
+            ) {
+                idleBlepCooldown -= dt;
+                if (idleBlepCooldown <= 0) {
+                    idleBlepTimeLeft = randRange(0.8, 1.2);
+                    idleBlepCooldown = randRange(60, 90);
+                    blepWink = false;
+                    blepSide = Math.random() < 0.5 ? -1 : 1;
+                    blepTiltDeg = 4.5;
+                    blepOverridePout = false;
+                }
+            }
+        }
+
+        const blepTarget =
+            !blepBlockedInState && (blepTimeLeft > 0 || idleBlepTimeLeft > 0) ? 1 : 0;
+        blepAmount = damp(blepAmount, blepTarget, blepTarget ? 18.0 : 10.0, dt);
 
         const statePriority = clamp(
             1 - Math.max(patAmount, dizzyNorm, poutNorm, pokeReact, wakeReact, dragShakePreview),
@@ -631,6 +802,83 @@ export function attachNaturalMotion(
             lastThinkingProgressSent = thinkW;
             onThinkingProgress?.(thinkW);
         }
+
+        // Dáng nghe mic (listening) & ngó ô gõ chữ (typing)
+        const listenTarget = assistantState === "listening" && !isBusyTalking ? 1 : 0;
+        const typingTarget = typingActive && !isBusyTalking ? 1 : 0;
+        listenAmount = damp(listenAmount, listenTarget, listenTarget ? 6.0 : 4.2, dt);
+        typingAmount = damp(typingAmount, typingTarget, typingTarget ? 9.0 : 4.8, dt);
+        if (listenAmount > 0.01) listenPhase += dt;
+        if (typingAmount > 0.01) typingPhase += dt;
+
+        const attentivePrio = statePriority * (1 - Math.max(thinkW, blankW));
+        const listenW = clamp(listenAmount, 0, 1) * attentivePrio;
+        const typingW = clamp(typingAmount, 0, 1) * attentivePrio;
+        const pureListenW = listenW * (1 - typingW);
+        // Thỉnh thoảng gật chậm 1 nhịp mỗi ~4.3s (mũ 6 cho cú gật êm, không giật như máy)
+        const listenNodWave = Math.pow(
+            Math.max(0, Math.sin(listenPhase * 1.45 - 0.6)),
+            6
+        );
+        const listenNod = listenNodWave * 4.8 * pureListenW;
+
+        // Lắc lư nhẹ nhàng theo nhạc (không giật theo kick bass)
+        const musicEnabledNow = musicEnabled && !isBusyTalking;
+        const musicFresh = musicEnabledNow && now - lastMusicInputAt < 450;
+        const targetBass = musicFresh ? musicRawBass : 0;
+        const targetEnergy = musicFresh
+            ? clamp(musicRawEnergy * 0.7 + musicRawMid * 0.3, 0, 1)
+            : 0;
+
+        musicEnergy = damp(musicEnergy, targetEnergy, targetEnergy > musicEnergy ? 2.2 : 1.4, dt);
+        musicBass = damp(musicBass, targetBass, 3.5, dt);
+
+        musicDancePrio = clamp(
+            1 - Math.max(listenW * 0.8, typingW * 0.85, patAmount, dizzyNorm, poutNorm, pokeReact, wakeReact, dragShakePreview, thinkW, blankW),
+            0,
+            1
+        );
+
+        // Chuyển tiếp mượt (smoothstep) theo độ lớn nhạc thay vì bật/tắt gắt
+        const energyT = clamp((musicEnergy - 0.05) / 0.33, 0, 1);
+        const grooveAmount = energyT * energyT * (3 - 2 * energyT) * musicDancePrio;
+
+        // Giữ pha trôi đều để đầu không bao giờ bị khựng hay đổi hướng đột ngột
+        if (grooveAmount > 0.01) {
+            musicPhase += dt * (3.2 + musicEnergy * 0.8);
+        }
+
+        const targetSway = Math.sin(musicPhase) * grooveAmount;
+        // Nhún chữ U: 1 chu kỳ lắc trái-phải đi kèm 2 nhịp nhún nhẹ ở giữa
+        const targetDip = ((1 + Math.cos(musicPhase * 2)) * 0.5) * grooveAmount;
+
+        musicSway = damp(musicSway, targetSway, 6.0, dt);
+        musicDip = damp(musicDip, targetDip, 7.0, dt);
+        musicDanceW = damp(musicDanceW, grooveAmount, 2.8, dt);
+        // Đuôi (Param24: -1..1): vẫy chậm khi rảnh, đánh đúng cú kick khi có nhạc
+        const idleTail = idleEnabled
+            ? Math.sin(elapsed * 1.9) *
+            0.32 *
+            clamp(1 - curIdlePose.blend * 0.5, 0.25, 1) *
+            (1 - blankW)
+            : 0;
+        const patTail = Math.sin(elapsed * 6.8) * 0.88;
+        const poutTail = Math.sin(poutPhase * 8.5) * 0.45;
+        const dizzyTail = Math.sin(dizzyPhase * 4.5) * 0.6;
+        const musicTail =
+            TAIL_SWAY_SIGN *
+            clamp(Math.sin(musicPhase - 0.7) * (0.48 + musicEnergy * 0.25) * grooveAmount, -0.75, 0.75);
+        const musicDanceMix = clamp(musicDanceW, 0, 1);
+
+        let targetTail = idleTail;
+        targetTail = lerp(targetTail, musicTail, musicDanceMix);
+        targetTail = lerp(targetTail, patTail, clamp(patAmount * 1.15, 0, 1));
+        targetTail = lerp(targetTail, poutTail, poutNorm);
+        targetTail = lerp(targetTail, dizzyTail, dizzyNorm);
+        targetTail = lerp(targetTail, 0, blankW * 0.9);
+
+        const tailRate = lerp(4.8, 7.5, Math.max(musicDanceMix * 0.6, patAmount, poutNorm));
+        curTail = damp(curTail, clamp(targetTail, -1, 1), tailRate, dt);
 
         const baseBreathWave = idleEnabled ? (Math.sin(elapsed * 1.55) + 1) * 0.5 : 0.5;
         const targetBreath = lerp(
@@ -688,7 +936,6 @@ export function attachNaturalMotion(
         curMouth = damp(curMouth, targetMouth, 18, dt);
 
         const talkNod = curMouth * 3.2;
-        const talkBrow = curMouth * 0.22;
 
         // 8. Đảo mắt tự nhiên khi rảnh
         if (
@@ -699,6 +946,8 @@ export function attachNaturalMotion(
             poutNorm < 0.1 &&
             thinkW < 0.1 &&
             blankW < 0.1 &&
+            listenW < 0.1 &&
+            typingW < 0.1 &&
             curIdlePose.blend < 0.15
         ) {
             saccadeTimer -= dt;
@@ -723,6 +972,10 @@ export function attachNaturalMotion(
             poutNorm * 0.82 -
             thinkW * 0.98 -
             blankW * 0.98 -
+            musicDanceW * 0.25 -
+            listenW * 0.35 -
+            typingW * 0.95 -
+            idleBeanPose * 0.72 -
             curIdlePose.gazeSuppress,
             0,
             1
@@ -758,11 +1011,42 @@ export function attachNaturalMotion(
 
         // Thinking: nghiêng đầu, hơi xoay & ngẩng nhẹ | Disconnected: gục nhẹ, nghiêng đơ
         const thinkAngleX = HEAD_TURN_SIGN * (11.5 + Math.sin(thinkPhase * 0.85) * 3.0) * thinkW;
+
         const thinkAngleY = (8.5 + Math.sin(thinkPhase * 1.25) * 2.0) * thinkW;
         const thinkAngleZ = HEAD_TILT_SIGN * (15.5 + Math.sin(thinkPhase * 1.05) * 2.2) * thinkW;
         const blankAngleY = -5.5 * blankW;
         const blankAngleZ = HEAD_TILT_SIGN * (-4.5 + Math.sin(blankPhase * 0.55) * 0.8) * blankW;
 
+        const musicAngleX = HEAD_TURN_SIGN * (musicSway * 5.0) * musicDancePrio;
+        const musicAngleY = (-musicDip * 3.6 + musicBass * 1.2) * musicDancePrio;
+        const musicAngleZ = HEAD_TILT_SIGN * (musicSway * 6.5) * musicDancePrio;
+        const musicBodyX = musicSway * 2.8 * musicDancePrio;
+        const musicBodyY = (-musicDip * 1.4 + musicBass * 0.6) * musicDancePrio;
+        const musicBodyZ = musicSway * 2.5 * musicDancePrio;
+
+        const typingDir = typingTargetX >= 0 ? 1 : -1;
+        const typingBob = Math.sin(typingPhase * 2.4) * 1.4;
+        const listenAngleX =
+            HEAD_TURN_SIGN * Math.sin(listenPhase * 0.7) * 3.5 * pureListenW;
+        const listenAngleY = (2.2 - listenNod) * pureListenW;
+        const listenAngleZ =
+            HEAD_TILT_SIGN *
+            (-8.5 + Math.sin(listenPhase * 0.9) * 1.5) *
+            pureListenW;
+        const listenBodyY = (1.5 - listenNodWave * 1.4) * pureListenW;
+        const listenBodyZ = -2.2 * pureListenW;
+
+        const typingAngleX = HEAD_TURN_SIGN * (typingTargetX * 20) * typingW;
+        const typingAngleY = (typingTargetY * 14 + typingBob) * typingW;
+        const typingAngleZ =
+            HEAD_TILT_SIGN *
+            (typingDir * 7.5 + Math.sin(typingPhase * 1.3) * 1.2) *
+            typingW;
+        const typingBodyX = typingTargetX * 5.5 * typingW;
+        const typingBodyY =
+            (typingTargetY * 2.5 - Math.abs(Math.sin(typingPhase * 1.2)) * 0.8) *
+            typingW;
+        const typingBodyZ = typingDir * 2.4 * typingW;
         const targetAngleX =
             idleAngleX * (pointerActive ? 0.45 : 1) * gazeWeight +
             lookX * 28 +
@@ -772,6 +1056,9 @@ export function attachNaturalMotion(
             pokeAngleX +
             poutAngleX +
             thinkAngleX +
+            musicAngleX +
+            listenAngleX +
+            typingAngleX +
             curIdlePose.angleX;
         const targetAngleY =
             idleAngleY * (pointerActive ? 0.45 : 1) * gazeWeight +
@@ -783,6 +1070,9 @@ export function attachNaturalMotion(
             poutAngleY +
             thinkAngleY +
             blankAngleY +
+            musicAngleY +
+            listenAngleY +
+            typingAngleY +
             curIdlePose.angleY;
         const targetAngleZ =
             idleAngleZ * gazeWeight +
@@ -794,6 +1084,11 @@ export function attachNaturalMotion(
             poutAngleZ +
             thinkAngleZ +
             blankAngleZ +
+            musicAngleZ +
+            HEAD_TILT_SIGN * blepSide * blepTiltDeg * blepAmount +
+            HEAD_TILT_SIGN * idleBeanSide * 7.5 * idleBeanPose +
+            listenAngleZ +
+            typingAngleZ +
             curIdlePose.angleZ;
 
         const bodyIdleScale = 1 - blankW * 0.88;
@@ -804,9 +1099,17 @@ export function attachNaturalMotion(
             dragSpringPos * 6 +
             awayDir * 5 * poutNorm +
             3.2 * thinkW +
+            musicBodyX +
+            typingBodyX +
             curIdlePose.bodyX;
         const targetBodyY =
-            idleBodyY * bodyIdleScale + lookY * 5.5 - 1.5 * blankW + curIdlePose.bodyY;
+            idleBodyY * bodyIdleScale +
+            lookY * 5.5 -
+            1.5 * blankW +
+            musicBodyY +
+            listenBodyY +
+            typingBodyY +
+            curIdlePose.bodyY;
         const targetBodyZ =
             idleBodyZ * bodyIdleScale +
             lookX * -5.5 +
@@ -816,6 +1119,9 @@ export function attachNaturalMotion(
             awayDir * 6 * poutNorm +
             (5.0 + Math.sin(thinkPhase * 0.9) * 1.0) * thinkW -
             2.5 * blankW +
+            musicBodyZ +
+            listenBodyZ +
+            typingBodyZ +
             curIdlePose.bodyZ;
 
         const baseEyeX = pointerActive ? lookX * 1.15 : saccadeTargetX - idleAngleX * 0.015;
@@ -828,34 +1134,24 @@ export function attachNaturalMotion(
         const eyeWithIdleY = baseEyeY + curIdlePose.eyeBallY;
         const thinkEyeX = 0.72 + Math.sin(thinkPhase * 0.75) * 0.14;
         const thinkEyeY = 0.68 + Math.cos(thinkPhase * 0.9) * 0.08;
-        const eyeWithStateX = lerp(lerp(eyeWithIdleX, thinkEyeX, thinkW), 0, blankW);
-        const eyeWithStateY = lerp(lerp(eyeWithIdleY, thinkEyeY, thinkW), -0.05, blankW);
-        const eyeWithPoutX = lerp(eyeWithStateX, awayDir * 0.72, poutNorm);
-        const eyeWithPoutY = lerp(eyeWithStateY, 0.14, poutNorm * 0.7);
+        const listenEyeX = Math.sin(listenPhase * 0.7) * 0.14;
+        const listenEyeY = 0.08 - listenNodWave * 0.06;
+        const typingEyeX = clamp(typingTargetX * 0.95, -0.9, 0.9);
+        const typingEyeY = clamp(typingTargetY * 0.85, -0.75, 0.75);
+        const eyeWithListenX = lerp(eyeWithIdleX, listenEyeX, pureListenW * 0.45);
+        const eyeWithListenY = lerp(eyeWithIdleY, listenEyeY, pureListenW * 0.45);
+        const eyeWithTypingX = lerp(eyeWithListenX, typingEyeX, typingW);
+        const eyeWithTypingY = lerp(eyeWithListenY, typingEyeY, typingW);
+        const eyeWithStateX = lerp(lerp(eyeWithTypingX, thinkEyeX, thinkW), 0, blankW);
+        const eyeWithStateY = lerp(lerp(eyeWithTypingY, thinkEyeY, thinkW), -0.05, blankW);
+        const eyeWithBeanX = lerp(eyeWithStateX, idleBeanSide * 0.35, idleBeanPose);
+        const eyeWithBeanY = lerp(eyeWithStateY, 0.16, idleBeanPose);
+        const eyeWithPoutX = lerp(eyeWithBeanX, awayDir * 0.72, poutNorm);
+        const eyeWithPoutY = lerp(eyeWithBeanY, 0.14, poutNorm * 0.7);
         const spinX = Math.cos(dizzyPhase * 11.5) * 0.92;
         const spinY = Math.sin(dizzyPhase * 11.5) * 0.92;
         const targetEyeX = lerp(eyeWithPoutX, spinX, dizzyNorm);
         const targetEyeY = lerp(eyeWithPoutY, spinY, dizzyNorm);
-
-        const baseBrowY =
-            (idleEnabled ? (baseBreathWave - 0.5) * 0.08 + idleAngleY * 0.012 : 0) +
-            talkBrow +
-            0.28 * patAmount +
-            0.38 * pokeWide +
-            0.26 * wakeWide -
-            0.28 * poutNorm;
-        const targetBrowLY =
-            baseBrowY +
-            curIdlePose.browLY -
-            0.42 * thinkW -
-            0.30 * blankW +
-            (-0.22 + Math.sin(dizzyPhase * 4.8) * 0.26) * dizzyNorm;
-        const targetBrowRY =
-            baseBrowY +
-            curIdlePose.browRY +
-            0.34 * thinkW -
-            0.30 * blankW +
-            (-0.22 - Math.sin(dizzyPhase * 4.8) * 0.26) * dizzyNorm;
 
         const activeEnergy = Math.max(
             patAmount,
@@ -866,7 +1162,11 @@ export function attachNaturalMotion(
             poutNorm,
             thinkW * 0.85,
             blankW * 0.7,
+            listenW * 0.35,
+            typingW * 0.45,
+            musicDanceW * 0.25,
             curIdlePose.blend * 0.65
+
         );
         const angleRate = lerp(5.5, 16.5, activeEnergy);
         const tiltRate = lerp(4.5, 15.5, activeEnergy);
@@ -880,8 +1180,16 @@ export function attachNaturalMotion(
         curBodyZ = damp(curBodyZ, targetBodyZ, 4.5, dt);
         curEyeX = damp(curEyeX, targetEyeX, eyeRate, dt);
         curEyeY = damp(curEyeY, targetEyeY, eyeRate, dt);
-        curBrowLY = damp(curBrowLY, targetBrowLY, 7, dt);
-        curBrowRY = damp(curBrowRY, targetBrowRY, 7, dt);
+        const browLift =
+            (idleEnabled ? (baseBreathWave - 0.5) * 0.08 + idleAngleY * 0.012 : 0) +
+            0.28 * patAmount +
+            0.38 * pokeWide +
+            0.26 * wakeWide -
+            0.28 * poutNorm +
+            (0.24 + listenNodWave * 0.1) * pureListenW +
+            0.2 * typingW;
+        curBrowLY = damp(curBrowLY, clamp(browLift, -1, 1), 10, dt);
+        curBrowRY = damp(curBrowRY, clamp(browLift, -1, 1), 10, dt);
 
         // 10. Chớp mắt tự nhiên
         if (
@@ -889,6 +1197,8 @@ export function attachNaturalMotion(
                 dizzyNorm > 0.2 ||
                 pokeWide > 0.2 ||
                 blankW > 0.25 ||
+                (blepTimeLeft > 0 && blepWink) ||
+                beanEyeAmount > 0.2 ||
                 curIdlePose.eyeOpenMix > 0.55) &&
             blinkPhase === "open"
         ) {
@@ -958,6 +1268,7 @@ export function attachNaturalMotion(
         writeBinding("breath", curBreath);
         writeBinding("eyeBallX", curEyeX);
         writeBinding("eyeBallY", curEyeY);
+        writeBinding("tail", curTail);
         writeBinding("browLY", curBrowLY);
         writeBinding("browRY", curBrowRY);
     };
@@ -982,6 +1293,8 @@ export function attachNaturalMotion(
         const thinkW = clamp(thinkAmount, 0, 1) * statePriority;
         const blankW = clamp(blankAmount, 0, 1) * statePriority * (1 - thinkW);
         const effectiveIdlePriority = idlePriority * (1 - Math.max(thinkW, blankW));
+        const listenW = clamp(listenAmount, 0, 1) * statePriority * (1 - thinkW) * (1 - blankW);
+        const typingW = clamp(typingAmount, 0, 1) * statePriority * (1 - thinkW) * (1 - blankW);
         const tenseEyeW = clamp(pokeExprAmount * (1 - dizzyNorm), 0, 1);
         const heartEyeW = clamp(
             heartEyeAmount * (1 - dizzyNorm) * (1 - poutNorm) * (1 - tenseEyeW),
@@ -993,12 +1306,44 @@ export function attachNaturalMotion(
             0,
             1
         );
+        const beanEyeRaw = clamp(
+            beanEyeAmount *
+            (1 - dizzyNorm) *
+            (1 - poutNorm) *
+            (1 - heartEyeW) *
+            (1 - starEyeW),
+            0,
+            1
+        );
+        const beanEyeW = beanEyeRaw * (1 - tenseEyeW);
         const whiteEyeW = clamp(
-            blankW * (1 - tenseEyeW) * (1 - heartEyeW) * (1 - starEyeW),
+            blankW * (1 - tenseEyeW) * (1 - heartEyeW) * (1 - starEyeW) * (1 - beanEyeW),
             0,
             1
         );
         const shadowW = clamp(poutNorm * (1 - dizzyNorm * 0.7), 0, 1);
+        const isTalking = testSpeaking || externalMouth !== null;
+        const hasRealSpeech = externalMouth !== null;
+        const surpriseW = hasRealSpeech ? 0 : tenseEyeW;
+        const caretW = isTalking ? 0 : blankW * (1 - surpriseW);
+        const isNappingNow =
+            isNappingVfx ||
+            (curIdlePose.blend > 0.12 &&
+                curIdlePose.eyeOpenMix > 0.5 &&
+                curIdlePose.eyeOpen < 0.25);
+        const blepBlocked =
+            hasRealSpeech ||
+            surpriseW > 0.01 ||
+            caretW > 0.01 ||
+            assistantState === "thinking" ||
+            assistantState === "disconnected" ||
+            thinkW > 0.05 ||
+            blankW > 0.05 ||
+            dizzyTimeLeft > 0 ||
+            dizzyNorm > 0.05 ||
+            isNappingNow;
+        const blepW = blepBlocked ? 0 : clamp(blepAmount, 0, 1);
+        const winkW = blepW * (blepWink ? 1 : 0) * (1 - patAmount);
 
         const wideMix = Math.max(
             pokeWide,
@@ -1023,18 +1368,32 @@ export function attachNaturalMotion(
         eyeR = lerp(eyeR, dizzyEyeR, dizzyNorm);
         eyeL = lerp(eyeL, 0.72, poutNorm * (1 - dizzyNorm));
         eyeR = lerp(eyeR, 0.72, poutNorm * (1 - dizzyNorm));
-        eyeL = lerp(eyeL, 1.0, Math.max(wideMix, tenseEyeW, starEyeW));
-        eyeR = lerp(eyeR, 1.0, Math.max(wideMix, tenseEyeW, starEyeW));
+        eyeL = lerp(eyeL, 1.0, Math.max(wideMix, tenseEyeW, starEyeW, beanEyeW));
+        eyeR = lerp(eyeR, 1.0, Math.max(wideMix, tenseEyeW, starEyeW, beanEyeW));
 
         const patEyeMix = clamp(
             patAmount * 1.35 * (1 - dizzyNorm * 0.65) * (1 - poutNorm * 0.8) * (1 - heartEyeW),
             0,
             1
         );
-        const eyeLOpen = lerp(lerp(eyeL, PAT_EYE_OPEN_TARGET, patEyeMix), 0.96, heartEyeW);
-        const eyeROpen = lerp(lerp(eyeR, PAT_EYE_OPEN_TARGET, patEyeMix), 0.96, heartEyeW);
+        const rawEyeLOpen = lerp(lerp(eyeL, PAT_EYE_OPEN_TARGET, patEyeMix), 0.96, heartEyeW);
+        const rawEyeROpen = lerp(lerp(eyeR, PAT_EYE_OPEN_TARGET, patEyeMix), 0.96, heartEyeW);
+        const eyeLOpen =
+            blepSide === -1
+                ? lerp(rawEyeLOpen, 0, winkW)
+                : lerp(rawEyeLOpen, Math.max(rawEyeLOpen, 0.94), winkW);
+        const eyeROpen =
+            blepSide === 1
+                ? lerp(rawEyeROpen, 0, winkW)
+                : lerp(rawEyeROpen, Math.max(rawEyeROpen, 0.94), winkW);
 
-        const baseSmile = Math.max(patAmount * 1.25, curIdlePose.eyeSmile * effectiveIdlePriority);
+        const musicSmile = clamp((musicEnergy - 0.15) * 0.45, 0, 0.28) * musicDancePrio;
+        const baseSmile = Math.max(
+            Math.max(listenW * 0.14, typingW * 0.2),
+            patAmount * 1.25,
+            curIdlePose.eyeSmile * effectiveIdlePriority,
+            musicSmile
+        );
         const smileBlend = clamp(
             baseSmile *
             (1 - dizzyNorm * 0.6) *
@@ -1042,21 +1401,32 @@ export function attachNaturalMotion(
             (1 - thinkW) *
             (1 - blankW) *
             (1 - tenseEyeW) *
+            (1 - beanEyeW) *
             (1 - heartEyeW * 0.7),
             0,
             1
         );
 
-        const isTalking = testSpeaking || externalMouth !== null;
+        // const isTalking = testSpeaking || externalMouth !== null;
+
         const neutralMouthForm = lerp(
             0.12,
             curIdlePose.mouthForm,
             curIdlePose.mouthFormMix * effectiveIdlePriority
         );
-        const stateMouthForm = lerp(lerp(neutralMouthForm, -0.48, thinkW), -0.1, blankW);
+        const stateMouthForm = lerp(
+            lerp(lerp(neutralMouthForm, -0.14, idleBeanPose), -0.48, thinkW),
+            -0.1,
+            blankW
+        );
+        const attentiveMouthForm = lerp(
+            stateMouthForm,
+            0.32,
+            Math.max(listenW * 0.7, typingW * 0.85)
+        );
         const baseMouthForm = isTalking
             ? Math.max(0.25, patAmount * 0.9)
-            : lerp(stateMouthForm, 1.0, patAmount);
+            : lerp(attentiveMouthForm, 1.0, patAmount);
         const poutMouthForm = lerp(baseMouthForm, -0.68, poutNorm * (isTalking ? 0.35 : 1));
         const pokeMouthForm = lerp(poutMouthForm, -0.22, pokeWide * (isTalking ? 0.25 : 1));
         const dizzyMouthForm = -0.45 + Math.sin(dizzyPhase * 4.5) * 0.2;
@@ -1072,11 +1442,11 @@ export function attachNaturalMotion(
             : Math.max(
                 curMouth * (1 - poutNorm),
                 idleMouthOpen,
-                0,
                 clamp(0.2 + Math.sin(dizzyPhase * 6.5) * 0.14, 0.04, 0.38) * dizzyNorm,
                 0.16 * shakePanic,
                 0.34 * pokeWide,
-                0.2 * wakeWide
+                0.2 * wakeWide,
+                0.08 * idleBeanPose
             );
 
         const effectiveBlush = Math.max(
@@ -1087,12 +1457,14 @@ export function attachNaturalMotion(
             pokeWide * 0.32,
             curIdlePose.blush * effectiveIdlePriority
         );
+        const browAttentive = 0.12 * listenW * (1 - typingW) + 0.14 * typingW;
         const browLAngle = clamp(
             curIdlePose.browAngle * effectiveIdlePriority -
             0.48 * thinkW -
             0.20 * blankW -
             0.55 * dizzyNorm -
-            0.65 * poutNorm,
+            0.65 * poutNorm +
+            browAttentive,
             -1,
             1
         );
@@ -1101,37 +1473,47 @@ export function attachNaturalMotion(
             0.28 * thinkW -
             0.20 * blankW -
             0.55 * dizzyNorm -
-            0.65 * poutNorm,
+            0.65 * poutNorm +
+            browAttentive,
             -1,
             1
         );
 
         writeBinding("eyeLOpen", eyeLOpen);
         writeBinding("eyeROpen", eyeROpen);
-        writeNormalized01("eyeLSmile", smileBlend);
-        writeNormalized01("eyeRSmile", smileBlend);
+        const eyeLSmileFinal =
+            blepSide === -1 ? Math.max(smileBlend, winkW * 0.95) : smileBlend;
+        const eyeRSmileFinal =
+            blepSide === 1 ? Math.max(smileBlend, winkW * 0.95) : smileBlend;
+        writeNormalized01("eyeLSmile", eyeLSmileFinal);
+        writeNormalized01("eyeRSmile", eyeRSmileFinal);
         writeNormalized01("blush", effectiveBlush);
         writeNormalized01("wideEyes", wideMix);
         writeNormalized01("puffyCheeks", poutNorm * (1 - dizzyNorm * 0.7));
-        writeRange01("whiteEyes", blankW);
+        // writeRange01("whiteEyes", blankW);
 
-        const hasRealSpeech = externalMouth !== null;
-        const surpriseW = hasRealSpeech ? 0 : tenseEyeW;
-        const caretW = isTalking ? 0 : blankW * (1 - surpriseW);
+        // const hasRealSpeech = externalMouth !== null;
+        // const surpriseW = hasRealSpeech ? 0 : tenseEyeW;
+        // const caretW = isTalking ? 0 : blankW * (1 - surpriseW);
         writeRange01("whiteEyes", whiteEyeW);
         writeRange01("eyeTense", tenseEyeW);
-        writeRange01("eyeLayer6", tenseEyeW);
+        writeRange01("beanEyes", beanEyeW);
+        writeRange01("eyeLayer6", Math.max(tenseEyeW, beanEyeRaw));
         writeRange01("starEyes", starEyeW);
         writeRange01("heartEyes", heartEyeW);
         writeRange01("shadow", shadowW);
-        writeRange01("tongueOut", 0);
+        writeRange01("tongueOut", blepW);
         writeRange01("mouthSurprise", surpriseW);
         writeRange01("mouthCaret", caretW);
         writeMouthPartOpacity(1 - clamp(Math.max(surpriseW, caretW), 0, 1));
         if (bindings.browLAngle) writeBinding("browLAngle", browLAngle);
         if (bindings.browRAngle) writeBinding("browRAngle", browRAngle);
-        writeBinding("mouthOpenY", mouthOpenFinal);
-        writeBinding("mouthForm", mouthForm);
+        const mouthOpenWithBlep = hasRealSpeech
+            ? mouthOpenFinal
+            : lerp(mouthOpenFinal, 0.08, blepW); // chỉnh 0.08 nếu rig cần hé rộng/khép hơn
+        const mouthFormFinal = lerp(mouthForm, 0.65, blepW);
+        writeBinding("mouthOpenY", mouthOpenWithBlep);
+        writeBinding("mouthForm", mouthFormFinal);
     };
 
     const onAfterMotionUpdate = () => {
@@ -1159,10 +1541,31 @@ export function attachNaturalMotion(
     internal?.on?.("beforeModelUpdate", onBeforeModelUpdate);
     ticker.add(onTicker);
 
+    const startBlep = (
+        durationSec = 0.9,
+        opts?: { wink?: boolean; side?: -1 | 1; tiltDeg?: number; overridePout?: boolean }
+    ) => {
+        blepTimeLeft = Math.max(blepTimeLeft, clamp(durationSec, 0.35, 3.0));
+        blepWink = opts?.wink ?? false;
+        blepSide = opts?.side ?? (Math.random() < 0.5 ? -1 : 1);
+        blepTiltDeg = clamp(opts?.tiltDeg ?? 6.5, 0, 14);
+        blepOverridePout = opts?.overridePout ?? false;
+        if (blepOverridePout) {
+            poutTimeLeft = 0;
+            pendingReconcileBlep = false;
+            lastPatWhilePoutAt = -Infinity;
+            pokeExprTimeLeft = 0;
+            pokeExprAmount = 0;
+        }
+        idleBlepTimeLeft = 0;
+        idleBlepCooldown = randRange(60, 90);
+    };
+
     const triggerPout = (durationSec = 3.8, side: -1 | 1 = 1) => {
         idleDirector.notifyInteraction();
         poutSide = side;
         poutTimeLeft = Math.max(poutTimeLeft, clamp(durationSec, 0.8, 8));
+        pendingReconcileBlep = false;
         if (angryActiveReported) {
             onAngryPulse?.();
         }
@@ -1269,6 +1672,7 @@ export function attachNaturalMotion(
         triggerPout,
         clearPout() {
             poutTimeLeft = 0;
+            pendingReconcileBlep = false;
             poutAmount = 0;
             if (angryActiveReported) {
                 angryActiveReported = false;
@@ -1302,14 +1706,67 @@ export function attachNaturalMotion(
             pendingDoubleBlink = double;
             blinkPhase = "closing";
         },
+        triggerBeanEyes(durationSec = 2.8) {
+            beanEyeTimeLeft = Math.max(beanEyeTimeLeft, clamp(durationSec, 0.5, 8));
+        },
+        triggerBlep(
+            durationSec = 0.9,
+            opts?: { wink?: boolean; side?: -1 | 1; tiltDeg?: number; overridePout?: boolean }
+        ) {
+            startBlep(durationSec, opts);
+        },
         triggerStarEyes(durationSec = 2.2) {
             starEyeTimeLeft = Math.max(starEyeTimeLeft, clamp(durationSec, 0.5, 6));
             wakeReact = Math.max(wakeReact, 0.7);
         },
+        setMusicEnabled(enabled: boolean) {
+            musicEnabled = enabled;
+            if (!enabled) {
+                musicRawBass = 0;
+                musicRawMid = 0;
+                musicRawEnergy = 0;
+            }
+        },
+        setMusicBands(bands: ArrayLike<number> | null) {
+            if (!bands || bands.length === 0) {
+                musicRawBass = 0;
+                musicRawMid = 0;
+                musicRawEnergy = 0;
+                return;
+            }
+            const len = bands.length;
+            const bassEnd = Math.max(1, Math.min(len, Math.ceil(len * 0.2)));
+            const midEnd = Math.max(bassEnd + 1, Math.min(len, Math.ceil(len * 0.6)));
+            let bassSum = 0;
+            let midSum = 0;
+            let totalSum = 0;
+            for (let i = 0; i < len; i++) {
+                const v = clamp(Number(bands[i]) || 0, 0, 1);
+                totalSum += v;
+                if (i < bassEnd) bassSum += v;
+                else if (i < midEnd) midSum += v;
+            }
+            musicRawBass = bassSum / bassEnd;
+            musicRawMid = midSum / Math.max(1, midEnd - bassEnd);
+            musicRawEnergy = totalSum / len;
+            lastMusicInputAt = performance.now();
+        },
+        setTyping(active: boolean, targetX?: number, targetY?: number) {
+            typingActive = active;
+            if (typeof targetX === "number" && Number.isFinite(targetX)) {
+                typingTargetX = clamp(targetX, -1, 1);
+            }
+            if (typeof targetY === "number" && Number.isFinite(targetY)) {
+                typingTargetY = clamp(targetY, -1, 1);
+            }
+            if (active) {
+                idleDirector.notifyInteraction();
+            }
+        },
         setAssistantState(state: AssistantState) {
             if (state === assistantState) return;
             assistantState = state;
-            if (state === "thinking" || state === "disconnected") {
+            if (state === "thinking" || state === "disconnected" || state === "listening") {
                 idleDirector.notifyInteraction();
             }
         },
@@ -1317,6 +1774,7 @@ export function attachNaturalMotion(
             return parameterIds;
         },
         destroy() {
+            typingActive = false;
             internal?.off?.("afterMotionUpdate", onAfterMotionUpdate);
             internal?.off?.("beforeModelUpdate", onBeforeModelUpdate);
             ticker.remove(onTicker);
@@ -1330,12 +1788,16 @@ export function attachNaturalMotion(
             writeRange01("whiteEyes", 0);
             writeRange01("eyeTense", 0);
             writeRange01("eyeLayer6", 0);
+            writeRange01("beanEyes", 0);
             writeRange01("starEyes", 0);
             writeRange01("heartEyes", 0);
             writeRange01("shadow", 0);
             writeRange01("tongueOut", 0);
             writeRange01("mouthSurprise", 0);
             writeRange01("mouthCaret", 0);
+            writeBinding("tail", 0);
+            writeBinding("browLY", 0);
+            writeBinding("browRY", 0);
             writeMouthPartOpacity(1);
             if (headpatActiveReported) {
                 headpatActiveReported = false;

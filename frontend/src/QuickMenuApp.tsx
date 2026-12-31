@@ -67,13 +67,22 @@ export default function QuickMenuApp() {
     const cardRef = useRef<HTMLDivElement | null>(null);
     const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
     const lastWinHeightRef = useRef(0);
+    const isTypingSentRef = useRef(false);
+    const draftHasTextRef = useRef(false);
     const openedAtRef = useRef(0);
 
     const sendAction = (action: QuickMenuAction) => {
         void emit(QUICK_MENU_EVENTS.action, action);
     };
 
+    const reportTyping = (active: boolean) => {
+        if (isTypingSentRef.current === active) return;
+        isTypingSentRef.current = active;
+        sendAction({ type: "set_typing", typing: active });
+    };
+
     const hideMenu = () => {
+        reportTyping(false);
         void getCurrentWindow().hide();
     };
 
@@ -160,6 +169,7 @@ export default function QuickMenuApp() {
 
             const uOpened = await listen(QUICK_MENU_EVENTS.opened, () => {
                 openedAtRef.current = performance.now();
+                if (draftHasTextRef.current) reportTyping(true);
                 requestAnimationFrame(() => chatInputRef.current?.focus());
             });
             if (cancelled) return uOpened();
@@ -168,11 +178,14 @@ export default function QuickMenuApp() {
             const uFocus = await win.onFocusChanged(({ payload: focused }) => {
                 if (focused) {
                     openedAtRef.current = performance.now();
+                    if (draftHasTextRef.current) reportTyping(true);
                     requestAnimationFrame(() => chatInputRef.current?.focus());
                 } else if (performance.now() - openedAtRef.current > 180) {
+                    reportTyping(false);
                     void win.hide();
                 }
             });
+
             if (cancelled) return uFocus();
             unlisteners.push(uFocus);
 
@@ -189,6 +202,7 @@ export default function QuickMenuApp() {
     const draftWithTranscript = sttPartial
         ? `${draft}${draft && !/\s$/.test(draft) ? " " : ""}${sttPartial}`
         : draft;
+    draftHasTextRef.current = draftWithTranscript.trim().length > 0;
 
     // Auto-resize textarea + tự co giãn chiều cao cửa sổ popup theo card
     useLayoutEffect(() => {
@@ -281,7 +295,7 @@ export default function QuickMenuApp() {
                                 ...current,
                                 micStatus:
                                     current.micStatus === "active" ||
-                                    current.micStatus === "waiting"
+                                        current.micStatus === "waiting"
                                         ? "off"
                                         : "waiting",
                             }));
@@ -357,6 +371,7 @@ export default function QuickMenuApp() {
                             setDraft("");
                             setSttPartial("");
                             sttPartialRef.current = "";
+                            reportTyping(false);
                             sendAction({ type: "reset_chat" });
                         }}
                         style={{
@@ -400,6 +415,7 @@ export default function QuickMenuApp() {
                                 setSttPartial("");
                                 sendAction({ type: "suppress_partial", count: partialWords });
                             }
+                            reportTyping(nextValue.trim().length > 0);
                             setDraft(nextValue);
                         }}
                         placeholder="Nhắn Stheno..."

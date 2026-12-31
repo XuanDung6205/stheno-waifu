@@ -1099,6 +1099,18 @@ export default function SettingsApp() {
                                             onChange={(v) => update("vfxEnabled", v)}
                                         />
                                     </div>
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Nhún nhảy theo nhạc</div>
+                                            <div className="st-row-desc">
+                                                Stheno lắc lư và nhún theo nhịp bass khi bật; tắt sẽ ngừng chuyển động theo nhạc.
+                                            </div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.musicDanceEnabled}
+                                            onChange={(v) => update("musicDanceEnabled", v)}
+                                        />
+                                    </div>
                                 </div>
                             </>
                         )}

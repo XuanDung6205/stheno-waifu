@@ -31,6 +31,7 @@ export type QuickMenuAction =
     | { type: "stop_speaking" }
     | { type: "send_chat"; text: string }
     | { type: "reset_chat" }
+    | { type: "set_typing"; typing: boolean }
     | { type: "suppress_partial"; count: number };
 
 export type WsStatus =
