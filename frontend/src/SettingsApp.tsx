@@ -15,6 +15,10 @@ import {
     type SthenoSettings,
     type VisualizerSettingMode,
 } from "./types/settings";
+import {
+    getAudioInputConstraints,
+    listAudioInputDevices,
+} from "./engine/audioInput";
 import "./Settings.css";
 
 const NAV_ITEMS: { id: SettingsTab; label: string }[] = [
@@ -166,6 +170,8 @@ export default function SettingsApp() {
     // Mic test state
     const [testingMic, setTestingMic] = useState(false);
     const [micLevel, setMicLevel] = useState(0);
+    const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
+    const [micError, setMicError] = useState("");
 
     // Ollama connection test + dynamic model list
     const [connState, setConnState] = useState<"idle" | "checking" | "ok" | "err">("idle");
@@ -223,17 +229,101 @@ export default function SettingsApp() {
         localStorage.setItem(MEMORIES_STORAGE_KEY, JSON.stringify(memories));
     }, [memories]);
 
-    // Giả lập thanh tín hiệu mic (sau này thay bằng Web Audio API / PyAudio)
+    useEffect(() => {
+        let cancelled = false;
+        const refreshDevices = async () => {
+            try {
+                const devices = await listAudioInputDevices();
+                if (!cancelled) setMicDevices(devices);
+            } catch (error) {
+                if (!cancelled) {
+                    setMicError(
+                        error instanceof Error
+                            ? error.message
+                            : "Không thể liệt kê thiết bị mic."
+                    );
+                }
+            }
+        };
+
+        void refreshDevices();
+        navigator.mediaDevices?.addEventListener("devicechange", refreshDevices);
+        return () => {
+            cancelled = true;
+            navigator.mediaDevices?.removeEventListener("devicechange", refreshDevices);
+        };
+    }, []);
+
     useEffect(() => {
         if (!testingMic) {
             setMicLevel(0);
             return;
         }
-        const timer = window.setInterval(() => {
-            setMicLevel(Math.round(18 + Math.random() * 72));
-        }, 100);
-        return () => window.clearInterval(timer);
-    }, [testingMic]);
+
+        let cancelled = false;
+        let stream: MediaStream | null = null;
+        let context: AudioContext | null = null;
+        let frameId = 0;
+        let lastMeterUpdateAt = 0;
+        void (async () => {
+            try {
+                const audio = await getAudioInputConstraints(draft.micDevice);
+                stream = await navigator.mediaDevices.getUserMedia({
+                    audio,
+                    video: false,
+                });
+                if (cancelled) {
+                    stream.getTracks().forEach((track) => track.stop());
+                    stream = null;
+                    return;
+                }
+                context = new AudioContext();
+                await context.resume();
+                if (cancelled) {
+                    stream.getTracks().forEach((track) => track.stop());
+                    stream = null;
+                    if (context.state !== "closed") void context.close();
+                    return;
+                }
+                const source = context.createMediaStreamSource(stream);
+                const analyser = context.createAnalyser();
+                analyser.fftSize = 1024;
+                source.connect(analyser);
+                const samples = new Float32Array(analyser.fftSize);
+                const measure = () => {
+                    if (cancelled) return;
+                    analyser.getFloatTimeDomainData(samples);
+                    let sum = 0;
+                    for (const sample of samples) sum += sample * sample;
+                    const rms = Math.sqrt(sum / samples.length);
+                    const now = performance.now();
+                    if (now - lastMeterUpdateAt >= 80) {
+                        lastMeterUpdateAt = now;
+                        setMicLevel(Math.min(100, Math.round(rms * 500)));
+                    }
+                    frameId = window.requestAnimationFrame(measure);
+                };
+                measure();
+                setMicError("");
+            } catch (error) {
+                if (!cancelled) {
+                    setMicError(
+                        error instanceof Error
+                            ? error.message
+                            : "Không thể mở microphone."
+                    );
+                    setTestingMic(false);
+                }
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+            if (frameId) window.cancelAnimationFrame(frameId);
+            stream?.getTracks().forEach((track) => track.stop());
+            if (context && context.state !== "closed") void context.close();
+        };
+    }, [testingMic, draft.micDevice]);
 
     const filteredMemories = useMemo(() => {
         const q = memQuery.trim().toLowerCase();
@@ -402,19 +492,44 @@ export default function SettingsApp() {
                                         </div>
                                         <select
                                             className="st-select"
-                                            value={draft.micDevice}
+                                            value={
+                                                micDevices.some(
+                                                    (device) =>
+                                                        device.deviceId === draft.micDevice ||
+                                                        device.label === draft.micDevice
+                                                )
+                                                    ? micDevices.find(
+                                                        (device) =>
+                                                            device.deviceId === draft.micDevice ||
+                                                            device.label === draft.micDevice
+                                                    )?.deviceId
+                                                    : draft.micDevice
+                                            }
                                             onChange={(e) => update("micDevice", e.target.value)}
                                         >
-                                            <option value="Microphone Array (Realtek)">Microphone Array (Realtek)</option>
-                                            <option value="Default Windows Mic">Default Windows Mic</option>
-                                            <option value="Bluetooth Hands-Free">Bluetooth Hands-Free</option>
+                                            <option value="default">Mic mặc định của hệ thống</option>
+                                            {draft.micDevice !== "default" &&
+                                                !micDevices.some(
+                                                    (device) =>
+                                                        device.deviceId === draft.micDevice ||
+                                                        device.label === draft.micDevice
+                                                ) && (
+                                                    <option value={draft.micDevice} disabled>
+                                                        {draft.micDevice} (không khả dụng)
+                                                    </option>
+                                                )}
+                                            {micDevices.map((device, index) => (
+                                                <option key={device.deviceId} value={device.deviceId}>
+                                                    {device.label || `Microphone ${index + 1}`}
+                                                </option>
+                                            ))}
                                         </select>
                                     </div>
 
                                     <div className="st-row">
                                         <div className="st-row-info">
                                             <div className="st-row-title">Kiểm tra tín hiệu mic</div>
-                                            <div className="st-row-desc">Thử thanh mức âm lượng (giả lập).</div>
+                                            <div className="st-row-desc">Đo tín hiệu đầu vào từ thiết bị đang chọn.</div>
                                         </div>
                                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                                             <div className="st-meter">
@@ -429,6 +544,11 @@ export default function SettingsApp() {
                                             </button>
                                         </div>
                                     </div>
+                                    {micError && (
+                                        <div className="st-row-desc" role="alert" style={{ color: "var(--st-danger, #ef4444)" }}>
+                                            {micError}
+                                        </div>
+                                    )}
 
                                     <div className="st-row">
                                         <div className="st-row-info">

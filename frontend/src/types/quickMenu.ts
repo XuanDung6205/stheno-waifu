@@ -4,6 +4,7 @@ export const QUICK_MENU_PAD = 10;
 export const QUICK_MENU_WIN_W = QUICK_MENU_CARD_W + QUICK_MENU_PAD * 2;
 export const QUICK_MENU_EST_H = 170;
 
+
 export const QUICK_MENU_EVENTS = {
     ready: "quick-menu:ready",
     opened: "quick-menu:opened",

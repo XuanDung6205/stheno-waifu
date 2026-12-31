@@ -9,6 +9,7 @@ export interface BargeInDetectorOptions {
     isAssistantSpeaking: () => boolean;
     /** Kích hoạt khi user cất tiếng ngắt lời Stheno */
     onBargeIn: () => void;
+    getAudioConstraints?: () => Promise<MediaTrackConstraints>;
     /** Tùy chọn: báo khi user bắt đầu/ngừng nói lúc Stheno đang im lặng */
     onUserSpeechState?: (speaking: boolean) => void;
 }
@@ -16,6 +17,7 @@ export interface BargeInDetectorOptions {
 export interface BargeInDetectorHandle {
     start: () => Promise<void>;
     stop: () => void;
+    getStream: () => MediaStream | null;
 }
 
 export function createBargeInDetector(
@@ -88,12 +90,15 @@ export function createBargeInDetector(
                 });
             }
 
-            acquiredStream = await navigator.mediaDevices.getUserMedia({
-                audio: {
+            const audio = options.getAudioConstraints
+                ? await options.getAudioConstraints()
+                : {
                     echoCancellation: true,
                     noiseSuppression: true,
                     autoGainControl: true,
-                },
+                };
+            acquiredStream = await navigator.mediaDevices.getUserMedia({
+                audio,
                 video: false,
             });
 
@@ -199,5 +204,9 @@ export function createBargeInDetector(
         }
     };
 
-    return { start, stop };
+    return {
+        start,
+        stop,
+        getStream: () => stream,
+    };
 }

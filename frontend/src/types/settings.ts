@@ -91,7 +91,7 @@ export const MEMORIES_STORAGE_KEY = "stheno.memories.v1";
 
 export const DEFAULT_SETTINGS: SthenoSettings = {
     // Chung
-    micDevice: "Microphone Array (Realtek)",
+    micDevice: "default",
     bargeInEnabled: true,
     alwaysOnTop: true,
     positionLocked: false,

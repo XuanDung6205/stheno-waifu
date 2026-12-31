@@ -20,6 +20,7 @@ import {
     type QuickMenuSnapshot,
 } from "./types/quickMenu";
 import { AssistantState } from "./types/quickMenu";
+import { CHAT_HISTORY_EVENTS } from "./types/chatHistory";
 
 
 const pillBtnStyle: CSSProperties = {
@@ -74,6 +75,22 @@ export default function QuickMenuApp() {
 
     const hideMenu = () => {
         void getCurrentWindow().hide();
+    };
+
+    const openChatHistory = async () => {
+        try {
+            const historyWindow = await WebviewWindow.getByLabel("chat-history");
+            if (!historyWindow) {
+                console.warn("[Stheno] Chưa khai báo window chat-history.");
+                return;
+            }
+            await historyWindow.show();
+            await historyWindow.setFocus();
+            await emit(CHAT_HISTORY_EVENTS.opened);
+            hideMenu();
+        } catch (error) {
+            console.error("[Stheno] Không thể mở lịch sử chat:", error);
+        }
     };
 
     const openSettings = async () => {
@@ -225,7 +242,7 @@ export default function QuickMenuApp() {
             : micStatus === "active"
                 ? "Mic đang bật (bấm để tắt)"
                 : micStatus === "waiting"
-                    ? "Mic đang khởi động..."
+                    ? "Mic đang khởi động (bấm để hủy)"
                     : micStatus === "error"
                         ? "Lỗi mic (bấm để thử lại)"
                         : "Mic đang tắt (bấm để bật)";
@@ -257,7 +274,19 @@ export default function QuickMenuApp() {
                         type="button"
                         title={micTitle}
                         disabled={assistantState === "standalone"}
-                        onClick={() => sendAction({ type: "toggle_mic" })}
+                        onClick={() => {
+                            // Give immediate feedback while the main window starts
+                            // the device and sends its authoritative snapshot.
+                            setSnapshot((current) => ({
+                                ...current,
+                                micStatus:
+                                    current.micStatus === "active" ||
+                                    current.micStatus === "waiting"
+                                        ? "off"
+                                        : "waiting",
+                            }));
+                            sendAction({ type: "toggle_mic" });
+                        }}
                         style={{
                             ...pillBtnStyle,
                             position: "relative",
@@ -390,6 +419,7 @@ export default function QuickMenuApp() {
                             outline: "none",
                             resize: "none",
                             overflowY: "hidden",
+                            boxSizing: "border-box",
                         }}
                     />
                     <button
@@ -464,6 +494,36 @@ export default function QuickMenuApp() {
                         />
                         {statusMeta.label}
                     </span>
+                    <button
+                        type="button"
+                        onClick={() => void openChatHistory()}
+                        title="Lịch sử chat"
+                        aria-label="Mở lịch sử chat"
+                        style={{
+                            background: "transparent",
+                            border: "none",
+                            color: "rgba(244, 246, 251, 0.78)",
+                            display: "flex",
+                            alignItems: "center",
+                            cursor: "pointer",
+                            padding: 0,
+                        }}
+                    >
+                        <svg
+                            width="13"
+                            height="13"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                        >
+                            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                            <path d="M3 3v5h5" />
+                            <path d="M12 7v5l3 2" />
+                        </svg>
+                    </button>
                     <button
                         type="button"
                         onClick={() => void openSettings()}

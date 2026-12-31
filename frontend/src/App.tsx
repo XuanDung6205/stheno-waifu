@@ -55,6 +55,7 @@ import {
 } from "./types/quickMenu";
 import { TTSLipSyncPlayer } from "./engine/ttsLipSyncPlayer";
 import { createBargeInDetector } from "./engine/bargeInDetector";
+import { getAudioInputConstraints } from "./engine/audioInput";
 
 
 interface SttCapture {
@@ -160,8 +161,8 @@ export default function App() {
   idleOnRef.current = idleOn;
 
   const speech = useSpeechQueue({
-    maxChars: 90,
-    hideDelayMs: 3000,
+    maxChars: settings.subtitleMaxChars,
+    hideDelayMs: settings.subtitleHideSec * 1000,
     onSpeakingChange: (talking) => {
       controllerRef.current?.setTestSpeaking(talking);
     },
@@ -179,6 +180,7 @@ export default function App() {
   >("off");
   const micStatusRef = useRef(micStatus);
   micStatusRef.current = micStatus;
+  const micStartGenerationRef = useRef(0);
   const [sttStatus, setSttStatus] = useState<
     "idle" | "listening" | "processing" | "error"
   >("idle");
@@ -289,6 +291,20 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    void getCurrentWindow()
+      .setAlwaysOnTop(settings.alwaysOnTop)
+      .catch((error) =>
+        console.warn("[Stheno] Không thể cập nhật trạng thái luôn nổi:", error)
+      );
+  }, [settings.alwaysOnTop]);
+
+  useEffect(() => {
+    if (motionReady) {
+      controllerRef.current?.setZoom(settings.zoomScale, true);
+    }
+  }, [settings.zoomScale, motionReady]);
+
+  useEffect(() => {
     if (!settings.headpatEnabled) {
       controllerRef.current?.setHeadpat(false, 0);
       vfxRef.current?.setHeadpatActive(false);
@@ -300,7 +316,11 @@ export default function App() {
         dizzySpeechTimerRef.current = null;
       }
     }
-    if (!settings.pokeEnabled || !settings.runawayEnabled) {
+    if (
+      !settings.pokeEnabled ||
+      !settings.runawayEnabled ||
+      settings.positionLocked
+    ) {
       runawayRef.current?.cancel();
     }
   }, [
@@ -308,6 +328,7 @@ export default function App() {
     settings.dizzyEnabled,
     settings.pokeEnabled,
     settings.runawayEnabled,
+    settings.positionLocked,
   ]);
 
   // 2) Ghim bars trên thanh taskbar (tự tắt và trả về 44px khi bỏ chọn hoặc đổi sang halo)
@@ -319,7 +340,7 @@ export default function App() {
     if (!shouldPin) return;
 
     return startPinBarsAboveTaskbar({
-      baseBottomPx: 44, // Sẽ nối theo showDebugButtons khi qua tab Chung
+      baseBottomPx: settings.showDebugButtons ? 44 : 6,
       taskbarGapPx: settings.taskbarGapPx,
       barHeightPx: 42,
     });
@@ -327,6 +348,7 @@ export default function App() {
     settings.visualizerEnabled,
     settings.visualizerMode,
     settings.pinBarsAboveTaskbar,
+    settings.showDebugButtons,
     settings.taskbarGapPx,
   ]);
 
@@ -741,7 +763,8 @@ export default function App() {
           isPouting: () => angryActiveRef.current,
           isRunawayEnabled: () =>
             settingsRef.current.pokeEnabled &&
-            settingsRef.current.runawayEnabled,
+            settingsRef.current.runawayEnabled &&
+            !settingsRef.current.positionLocked,
           onPoke: ({ escalated }) => {
             const now = performance.now();
             if (speechRef.current.isSpeaking) return;
@@ -909,6 +932,8 @@ export default function App() {
       isAssistantSpeaking: () =>
         player.isPlaying || speechRef.current.isSpeaking,
       onBargeIn: triggerBargeIn,
+      getAudioConstraints: () =>
+        getAudioInputConstraints(settingsRef.current.micDevice),
     });
     bargeInDetectorRef.current = bargeIn;
 
@@ -1105,14 +1130,18 @@ export default function App() {
       let context: AudioContext | null = null;
 
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
+        const micStream = bargeInDetectorRef.current?.getStream();
+        const micTrack = micStream
+          ?.getAudioTracks()
+          .find((track) => track.readyState === "live");
+        if (micTrack) {
+          stream = new MediaStream([micTrack.clone()]);
+        } else {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: await getAudioInputConstraints(settingsRef.current.micDevice),
+            video: false,
+          });
+        }
         if (disposed || startGeneration !== sttStartGenerationRef.current) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -1161,6 +1190,8 @@ export default function App() {
         if (context && context.state !== "closed") {
           void context.close();
         }
+        bargeInDetectorRef.current?.stop();
+        setMicStatus("error");
         setSttError(
           error instanceof Error ? error.message : "Không thể mở microphone."
         );
@@ -1249,10 +1280,42 @@ export default function App() {
   useEffect(() => {
     const detector = bargeInDetectorRef.current;
     if (!AI_BACKEND_ENABLED || !detector || !settings.bargeInEnabled) {
+      micStartGenerationRef.current += 1;
       detector?.stop();
       setMicStatus("off");
     }
   }, [settings.bargeInEnabled]);
+
+  useEffect(() => {
+    if (micStatusRef.current !== "active" || !settings.bargeInEnabled) return;
+    const detector = bargeInDetectorRef.current;
+    if (!detector) return;
+
+    let cancelled = false;
+    detector.stop();
+    sttControlsRef.current?.stop();
+    setMicStatus("waiting");
+    void detector
+      .start()
+      .then(() => {
+        if (cancelled) {
+          detector.stop();
+          return;
+        }
+        setMicStatus("active");
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setMicStatus("error");
+          console.warn("[Stheno] Không thể đổi thiết bị mic:", error);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      detector.stop();
+    };
+  }, [settings.micDevice]);
 
   useEffect(() => {
     if (settings.bargeInEnabled && micStatus === "active") {
@@ -1312,22 +1375,41 @@ export default function App() {
         if (!AI_BACKEND_ENABLED) return;
         const detector = bargeInDetectorRef.current;
         const currentMic = micStatusRef.current;
-        if (currentMic === "active") {
+        if (currentMic === "active" || currentMic === "waiting") {
+          micStartGenerationRef.current += 1;
+          detector?.stop();
+          setMicStatus("off");
           setSettings((prev) => ({ ...prev, bargeInEnabled: false }));
           return;
         }
-        if (currentMic === "waiting" || !detector) return;
+        if (!detector) {
+          setSttError("Chưa khởi tạo được bộ thu mic. Hãy thử mở lại ứng dụng.");
+          setMicStatus("error");
+          console.error("[Stheno] Barge-in microphone detector is unavailable.");
+          return;
+        }
 
+        if (currentMic === "error") detector.stop();
+        const generation = ++micStartGenerationRef.current;
         setSettings((prev) => ({ ...prev, bargeInEnabled: true }));
         setMicStatus("waiting");
+        setSttError("");
         void detector
           .start()
           .then(() => {
+            if (generation !== micStartGenerationRef.current) return;
             setMicStatus("active");
+            setSttError("");
             console.info("[Stheno] Barge-in microphone is active.");
           })
           .catch((error) => {
+            if (generation !== micStartGenerationRef.current) return;
             setMicStatus("error");
+            setSttError(
+              error instanceof Error
+                ? error.message
+                : "Không thể bật microphone. Hãy kiểm tra quyền truy cập mic."
+            );
             console.warn(
               "[Stheno] Could not start barge-in microphone:",
               error
@@ -1451,11 +1533,12 @@ export default function App() {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, [data-no-drag]")) return;
     e.preventDefault();
-    runawayRef.current?.cancel();
+    const positionLocked = settingsRef.current.positionLocked;
+    if (!positionLocked) runawayRef.current?.cancel();
     if (settingsRef.current.pokeEnabled) {
       pokeHandleRef.current?.handlePointerDown(e);
     }
-    dragHandleRef.current?.beginDrag(e);
+    if (!positionLocked) dragHandleRef.current?.beginDrag(e);
   };
 
   const handleTestTalk = () => {
@@ -1553,7 +1636,7 @@ export default function App() {
       >
         <SpeechBubble
           text={speech.text}
-          visible={speech.visible}
+          visible={settings.speechBubbleEnabled && speech.visible}
           chunkKey={speech.chunkKey}
         />
       </div>
@@ -1597,32 +1680,34 @@ export default function App() {
         </div>
       </div>
 
-      <div
-        data-hit-target
-        style={{
-          position: "absolute",
-          bottom: 10,
-          left: "50%",
-          transform: "translateX(-50%)",
-          display: "flex",
-          gap: 6,
-          zIndex: 20,
-        }}
-      >
-        <button type="button" style={pillBtnStyle} onClick={toggleIdle}>
-          Idle: {idleOn ? "Bật" : "Tắt"}
-        </button>
-        <button
-          type="button"
-          style={pillBtnStyle}
-          onClick={() => controllerRef.current?.triggerBlink(true)}
+      {settings.showDebugButtons && (
+        <div
+          data-hit-target
+          style={{
+            position: "absolute",
+            bottom: 10,
+            left: "50%",
+            transform: "translateX(-50%)",
+            display: "flex",
+            gap: 6,
+            zIndex: 20,
+          }}
         >
-          Chớp mắt
-        </button>
-        <button type="button" style={pillBtnStyle} onClick={handleTestTalk}>
-          {speech.isSpeaking ? "Ngắt lời" : "Thử nói"}
-        </button>
-      </div>
+          <button type="button" style={pillBtnStyle} onClick={toggleIdle}>
+            Idle: {idleOn ? "Bật" : "Tắt"}
+          </button>
+          <button
+            type="button"
+            style={pillBtnStyle}
+            onClick={() => controllerRef.current?.triggerBlink(true)}
+          >
+            Chớp mắt
+          </button>
+          <button type="button" style={pillBtnStyle} onClick={handleTestTalk}>
+            {speech.isSpeaking ? "Ngắt lời" : "Thử nói"}
+          </button>
+        </div>
+      )}
 
     </div>
   );

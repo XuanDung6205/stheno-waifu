@@ -48,6 +48,23 @@
         "resizable": false,
         "shadow": false,
         "visible": false
+      },
+      {
+        "label": "chat-history",
+        "title": "Stheno Chat History",
+        "url": "index.html?window=chat-history",
+        "width": 760,
+        "height": 540,
+        "minWidth": 620,
+        "minHeight": 420,
+        "center": true,
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "visible": false
       }
     ],
     "security": {
