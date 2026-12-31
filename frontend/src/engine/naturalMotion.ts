@@ -72,6 +72,7 @@ export interface NaturalMotionController {
     wakeUp: () => void;
     getIdleState: () => IdleDirectorState;
     triggerBlink: (double?: boolean) => void;
+    triggerStarEyes: (durationSec?: number) => void;
     setAssistantState: (state: AssistantState) => void;
     getParameterIds: () => string[];
     destroy: () => void;
@@ -128,6 +129,11 @@ const PARAM_ALIASES = {
     tongueOut: ["Param40"],
     mouthSurprise: ["biaoqingzui1"],
     mouthCaret: ["biaoqingzui2"],
+    eyeTense: ["biaoqing4"],
+    eyeLayer6: ["biaoqing6"], // layer phụ dùng chung cho mắt căng / mắt hạt đậu
+    starEyes: ["biaoqing5"],
+    heartEyes: ["biaoqing7"],
+    shadow: ["yinxian"],
 } as const;
 
 type LogicalParam = keyof typeof PARAM_ALIASES;
@@ -357,6 +363,12 @@ export function attachNaturalMotion(
     let thinkPhase = 0;
     let blankAmount = 0;
     let blankPhase = 0;
+    let headpatHoldSec = 0;
+    let heartEyeAmount = 0;
+    let pokeExprTimeLeft = 0;
+    let pokeExprAmount = 0;
+    let starEyeTimeLeft = 0;
+    let starEyeAmount = 0;
 
     const triggerWakePulse = (strength = 1) => {
         wakeReact = Math.max(wakeReact, clamp(strength, 0.35, 1));
@@ -448,6 +460,7 @@ export function attachNaturalMotion(
         patAmount = damp(patAmount, headpatActive ? 1 : 0, headpatActive ? 7.5 : 3.2, dt);
         blushAmount = damp(blushAmount, headpatActive ? 1 : 0, headpatActive ? 4.5 : 0.85, dt);
         headpatVelX = damp(headpatVelX, 0, 5.5, dt);
+        headpatHoldSec = headpatActive ? headpatHoldSec + dt : 0;
 
         const targetLean = headpatActive
             ? clamp(headpatStrokeX * 0.5 + headpatVelX * 0.65, -1, 1)
@@ -563,6 +576,26 @@ export function attachNaturalMotion(
         blankAmount = damp(blankAmount, blankTarget, blankTarget ? 6.0 : 4.2, dt);
         if (thinkAmount > 0.01) thinkPhase += dt;
         if (blankAmount > 0.01) blankPhase += dt;
+        if (pokeExprTimeLeft > 0) {
+            pokeExprTimeLeft = Math.max(0, pokeExprTimeLeft - dt);
+        }
+        if (starEyeTimeLeft > 0) {
+            starEyeTimeLeft = Math.max(0, starEyeTimeLeft - dt);
+        }
+
+        const heartTarget =
+            headpatActive && headpatHoldSec >= 2.0 && dizzyNorm < 0.25 && poutNorm < 0.2
+                ? 1
+                : 0;
+        const pokeExprTarget = pokeExprTimeLeft > 0 && dizzyNorm < 0.25 ? 1 : 0;
+        const starTarget =
+            starEyeTimeLeft > 0 && dizzyNorm < 0.2 && poutNorm < 0.2 && !headpatActive
+                ? 1
+                : 0;
+
+        heartEyeAmount = damp(heartEyeAmount, heartTarget, heartTarget ? 7.5 : 5.5, dt);
+        pokeExprAmount = damp(pokeExprAmount, pokeExprTarget, pokeExprTarget ? 18.0 : 9.0, dt);
+        starEyeAmount = damp(starEyeAmount, starTarget, starTarget ? 9.0 : 5.0, dt);
 
         const statePriority = clamp(
             1 - Math.max(patAmount, dizzyNorm, poutNorm, pokeReact, wakeReact, dragShakePreview),
@@ -929,6 +962,23 @@ export function attachNaturalMotion(
         const thinkW = clamp(thinkAmount, 0, 1) * statePriority;
         const blankW = clamp(blankAmount, 0, 1) * statePriority * (1 - thinkW);
         const effectiveIdlePriority = idlePriority * (1 - Math.max(thinkW, blankW));
+        const tenseEyeW = clamp(pokeExprAmount * (1 - dizzyNorm), 0, 1);
+        const heartEyeW = clamp(
+            heartEyeAmount * (1 - dizzyNorm) * (1 - poutNorm) * (1 - tenseEyeW),
+            0,
+            1
+        );
+        const starEyeW = clamp(
+            starEyeAmount * (1 - dizzyNorm) * (1 - poutNorm) * (1 - tenseEyeW) * (1 - heartEyeW),
+            0,
+            1
+        );
+        const whiteEyeW = clamp(
+            blankW * (1 - tenseEyeW) * (1 - heartEyeW) * (1 - starEyeW),
+            0,
+            1
+        );
+        const shadowW = clamp(poutNorm * (1 - dizzyNorm * 0.7), 0, 1);
 
         const wideMix = Math.max(
             pokeWide,
@@ -953,20 +1003,26 @@ export function attachNaturalMotion(
         eyeR = lerp(eyeR, dizzyEyeR, dizzyNorm);
         eyeL = lerp(eyeL, 0.72, poutNorm * (1 - dizzyNorm));
         eyeR = lerp(eyeR, 0.72, poutNorm * (1 - dizzyNorm));
-        eyeL = lerp(eyeL, 1.0, wideMix);
-        eyeR = lerp(eyeR, 1.0, wideMix);
+        eyeL = lerp(eyeL, 1.0, Math.max(wideMix, tenseEyeW, starEyeW));
+        eyeR = lerp(eyeR, 1.0, Math.max(wideMix, tenseEyeW, starEyeW));
 
         const patEyeMix = clamp(
-            patAmount * 1.35 * (1 - dizzyNorm * 0.65) * (1 - poutNorm * 0.8),
+            patAmount * 1.35 * (1 - dizzyNorm * 0.65) * (1 - poutNorm * 0.8) * (1 - heartEyeW),
             0,
             1
         );
-        const eyeLOpen = lerp(eyeL, PAT_EYE_OPEN_TARGET, patEyeMix);
-        const eyeROpen = lerp(eyeR, PAT_EYE_OPEN_TARGET, patEyeMix);
+        const eyeLOpen = lerp(lerp(eyeL, PAT_EYE_OPEN_TARGET, patEyeMix), 0.96, heartEyeW);
+        const eyeROpen = lerp(lerp(eyeR, PAT_EYE_OPEN_TARGET, patEyeMix), 0.96, heartEyeW);
 
         const baseSmile = Math.max(patAmount * 1.25, curIdlePose.eyeSmile * effectiveIdlePriority);
         const smileBlend = clamp(
-            baseSmile * (1 - dizzyNorm * 0.6) * (1 - poutNorm * 0.85) * (1 - thinkW) * (1 - blankW),
+            baseSmile *
+            (1 - dizzyNorm * 0.6) *
+            (1 - poutNorm * 0.85) *
+            (1 - thinkW) *
+            (1 - blankW) *
+            (1 - tenseEyeW) *
+            (1 - heartEyeW * 0.7),
             0,
             1
         );
@@ -1039,11 +1095,19 @@ export function attachNaturalMotion(
         writeNormalized01("puffyCheeks", poutNorm * (1 - dizzyNorm * 0.7));
         writeRange01("whiteEyes", blankW);
 
-        const caretW = isTalking ? 0 : blankW;
+        const hasRealSpeech = externalMouth !== null;
+        const surpriseW = hasRealSpeech ? 0 : tenseEyeW;
+        const caretW = isTalking ? 0 : blankW * (1 - surpriseW);
+        writeRange01("whiteEyes", whiteEyeW);
+        writeRange01("eyeTense", tenseEyeW);
+        writeRange01("eyeLayer6", tenseEyeW);
+        writeRange01("starEyes", starEyeW);
+        writeRange01("heartEyes", heartEyeW);
+        writeRange01("shadow", shadowW);
         writeRange01("tongueOut", 0);
-        writeRange01("mouthSurprise", 0);
+        writeRange01("mouthSurprise", surpriseW);
         writeRange01("mouthCaret", caretW);
-        writeMouthPartOpacity(1 - caretW);
+        writeMouthPartOpacity(1 - clamp(Math.max(surpriseW, caretW), 0, 1));
         if (bindings.browLAngle) writeBinding("browLAngle", browLAngle);
         if (bindings.browRAngle) writeBinding("browRAngle", browRAngle);
         writeBinding("mouthOpenY", mouthOpenFinal);
@@ -1175,9 +1239,11 @@ export function attachNaturalMotion(
             dragSpringVel += -side * (escalate ? 1.15 : 1.45);
             if (escalate) {
                 pokeReact = 0.42;
+                pokeExprTimeLeft = Math.max(pokeExprTimeLeft, 0.38);
                 triggerPout(3.8, side);
             } else {
                 pokeReact = 1.0;
+                pokeExprTimeLeft = Math.max(pokeExprTimeLeft, 0.75);
             }
         },
         triggerPout,
@@ -1216,6 +1282,10 @@ export function attachNaturalMotion(
             pendingDoubleBlink = double;
             blinkPhase = "closing";
         },
+        triggerStarEyes(durationSec = 2.2) {
+            starEyeTimeLeft = Math.max(starEyeTimeLeft, clamp(durationSec, 0.5, 6));
+            wakeReact = Math.max(wakeReact, 0.7);
+        },
         setAssistantState(state: AssistantState) {
             if (state === assistantState) return;
             assistantState = state;
@@ -1237,6 +1307,15 @@ export function attachNaturalMotion(
                 lastThinkingProgressSent = 0;
                 onThinkingProgress?.(0);
             }
+            writeRange01("whiteEyes", 0);
+            writeRange01("eyeTense", 0);
+            writeRange01("eyeLayer6", 0);
+            writeRange01("starEyes", 0);
+            writeRange01("heartEyes", 0);
+            writeRange01("shadow", 0);
+            writeRange01("tongueOut", 0);
+            writeRange01("mouthSurprise", 0);
+            writeRange01("mouthCaret", 0);
             writeMouthPartOpacity(1);
             if (headpatActiveReported) {
                 headpatActiveReported = false;

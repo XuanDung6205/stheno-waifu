@@ -385,6 +385,7 @@ export default function App() {
 
         if (kind === "coding") {
           motionController.wakeUp();
+          motionController.triggerStarEyes(2.0);
           vfxRef.current?.spawnSparkle(1);
         } else if (kind === "gaming") {
           if (s.gamingBehavior === "disable_idle") {
@@ -625,6 +626,7 @@ export default function App() {
           fakeElapsedMs,
           onLand: () => {
             motionController.triggerBlink(true);
+            motionController.triggerStarEyes(2.4);
             vfx?.spawnSparkle(1);
             vfx?.spawnSparkle(-1);
           },
