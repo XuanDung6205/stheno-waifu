@@ -14,12 +14,22 @@ export type VisualizerSettingMode = "bars" | "halo";
 
 export type GamingWindowBehavior = "disable_idle" | "minimize" | "keep";
 
-export type MemorySubject = "user" | "stheno";
+export type MemorySubject = "user" | "stheno" | "other" | "unknown";
+export type MemoryCategory =
+    | "fact"
+    | "preference"
+    | "goal"
+    | "project"
+    | "event"
+    | "general";
+export type MemoryImportance = 1 | 2 | 3 | 4 | 5;
 
 export interface MemoryItem {
-    id: string;
+    id: number;
     subject: MemorySubject;
     text: string;
+    category: string;
+    importance: number;
     aliases?: string[];
     pinned: boolean;
     createdAt: string;
@@ -87,7 +97,6 @@ export interface SthenoSettings {
 }
 
 export const SETTINGS_STORAGE_KEY = "stheno.settings.v1";
-export const MEMORIES_STORAGE_KEY = "stheno.memories.v1";
 
 export const DEFAULT_SETTINGS: SthenoSettings = {
     // Chung
@@ -158,16 +167,5 @@ export function loadStoredSettings(): SthenoSettings {
         return { ...DEFAULT_SETTINGS, ...parsed };
     } catch {
         return { ...DEFAULT_SETTINGS };
-    }
-}
-
-export function loadStoredMemories(): MemoryItem[] {
-    try {
-        const raw = localStorage.getItem(MEMORIES_STORAGE_KEY);
-        if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? (parsed as MemoryItem[]) : [];
-    } catch {
-        return [];
     }
 }

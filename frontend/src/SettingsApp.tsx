@@ -1,20 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
     DEFAULT_SETTINGS,
-    MEMORIES_STORAGE_KEY,
     SETTINGS_STORAGE_KEY,
-    loadStoredMemories,
     loadStoredSettings,
     type EntranceSettingMode,
     type GamingWindowBehavior,
+    type MemoryCategory,
+    type MemoryImportance,
     type MemoryItem,
     type MemorySubject,
     type SettingsTab,
     type SthenoSettings,
     type VisualizerSettingMode,
 } from "./types/settings";
+import {
+    clearMemories,
+    createMemory,
+    deleteMemory,
+    fetchMemories,
+    setMemoryPinned,
+    updateMemory,
+} from "./engine/memoryApi";
 import {
     getAudioInputConstraints,
     listAudioInputDevices,
@@ -179,12 +187,17 @@ export default function SettingsApp() {
     const [availableModels, setAvailableModels] = useState<string[]>([]);
 
     // Memory state
-    const [memories, setMemories] = useState<MemoryItem[]>(() => loadStoredMemories());
+    const [memories, setMemories] = useState<MemoryItem[]>([]);
+    const [memoriesLoading, setMemoriesLoading] = useState(true);
+    const [memoryError, setMemoryError] = useState("");
     const [memFilter, setMemFilter] = useState<"all" | "pinned" | MemorySubject>("all");
     const [memQuery, setMemQuery] = useState("");
     const [newMemText, setNewMemText] = useState("");
     const [newMemAliases, setNewMemAliases] = useState("");
     const [newMemSubject, setNewMemSubject] = useState<MemorySubject>("user");
+    const [newMemCategory, setNewMemCategory] = useState<MemoryCategory>("general");
+    const [newMemImportance, setNewMemImportance] = useState<MemoryImportance>(1);
+    const [selectedMemoryId, setSelectedMemoryId] = useState<number | null>(null);
     const [confirmClearMem, setConfirmClearMem] = useState(false);
 
     const isDirty = JSON.stringify(draft) !== JSON.stringify(saved);
@@ -224,10 +237,25 @@ export default function SettingsApp() {
         };
     }, []);
 
-    // Persist memories immediately (sau này đổi thành API SQLite backend)
+    const refreshMemories = useCallback(async () => {
+        setMemoriesLoading(true);
+        try {
+            setMemories(await fetchMemories());
+            setMemoryError("");
+        } catch (error) {
+            setMemoryError(
+                error instanceof Error
+                    ? error.message
+                    : "Không thể tải ký ức từ SQLite."
+            );
+        } finally {
+            setMemoriesLoading(false);
+        }
+    }, []);
+
     useEffect(() => {
-        localStorage.setItem(MEMORIES_STORAGE_KEY, JSON.stringify(memories));
-    }, [memories]);
+        void refreshMemories();
+    }, [refreshMemories]);
 
     useEffect(() => {
         let cancelled = false;
@@ -330,7 +358,7 @@ export default function SettingsApp() {
         return [...memories]
             .filter((m) => {
                 if (memFilter === "pinned" && !m.pinned) return false;
-                if ((memFilter === "user" || memFilter === "stheno") && m.subject !== memFilter) {
+                if (memFilter !== "all" && memFilter !== "pinned" && m.subject !== memFilter) {
                     return false;
                 }
                 if (q) {
@@ -383,35 +411,148 @@ export default function SettingsApp() {
         }
     };
 
-    const handleAddMemory = () => {
+    const handleAddMemory = async () => {
         const cleaned = newMemText.trim();
         if (!cleaned) return;
         const aliases = newMemAliases
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean);
-        const item: MemoryItem = {
-            id: `m-${Date.now()}`,
-            subject: newMemSubject,
-            text: cleaned,
-            aliases: aliases.length > 0 ? aliases : undefined,
-            pinned: false,
-            createdAt: new Date().toISOString().slice(0, 10),
-        };
-        setMemories((prev) => [item, ...prev]);
-        setNewMemText("");
-        setNewMemAliases("");
+        try {
+            const item = await createMemory({
+                subject: newMemSubject,
+                content: cleaned,
+                aliases,
+                category: newMemCategory,
+                importance: newMemImportance,
+            });
+            setMemories((prev) => [item, ...prev]);
+            setNewMemText("");
+            setNewMemAliases("");
+            setMemoryError("");
+        } catch (error) {
+            setMemoryError(
+                error instanceof Error
+                    ? error.message
+                    : "Không thể lưu ký ức vào SQLite."
+            );
+        }
     };
 
-    const handleClearAllMemories = () => {
+    const handleUpdateMemory = async () => {
+        if (selectedMemoryId === null) return;
+        const cleaned = newMemText.trim();
+        if (!cleaned) return;
+        const aliases = newMemAliases
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        try {
+            const updated = await updateMemory(selectedMemoryId, {
+                subject: newMemSubject,
+                content: cleaned,
+                aliases,
+                category: newMemCategory,
+                importance: newMemImportance,
+            });
+            setMemories((prev) =>
+                prev.map((item) => item.id === updated.id ? updated : item)
+            );
+            setSelectedMemoryId(null);
+            setNewMemText("");
+            setNewMemAliases("");
+            setMemoryError("");
+        } catch (error) {
+            setMemoryError(
+                error instanceof Error
+                    ? error.message
+                    : "Không thể cập nhật ký ức trong SQLite."
+            );
+        }
+    };
+
+    const handleSubmitMemory = () => {
+        if (selectedMemoryId === null) {
+            void handleAddMemory();
+        } else {
+            void handleUpdateMemory();
+        }
+    };
+
+    const selectMemoryForEdit = (memory: MemoryItem) => {
+        setSelectedMemoryId(memory.id);
+        setNewMemSubject(memory.subject);
+        setNewMemText(memory.text);
+        setNewMemAliases((memory.aliases ?? []).join(", "));
+        setNewMemCategory(memory.category as MemoryCategory);
+        setNewMemImportance(memory.importance as MemoryImportance);
+        setMemoryError("");
+    };
+
+    const cancelMemoryEdit = () => {
+        setSelectedMemoryId(null);
+        setNewMemText("");
+        setNewMemAliases("");
+        setNewMemSubject("user");
+        setNewMemCategory("general");
+        setNewMemImportance(1);
+    };
+
+    const handleToggleMemoryPin = async (memory: MemoryItem) => {
+        try {
+            await setMemoryPinned(memory.id, !memory.pinned);
+            setMemories((prev) =>
+                prev.map((item) =>
+                    item.id === memory.id
+                        ? { ...item, pinned: !memory.pinned }
+                        : item
+                )
+            );
+            setMemoryError("");
+        } catch (error) {
+            setMemoryError(
+                error instanceof Error
+                    ? error.message
+                    : "Không thể cập nhật trạng thái ghim."
+            );
+        }
+    };
+
+    const handleDeleteMemory = async (memoryId: number) => {
+        try {
+            await deleteMemory(memoryId);
+            setMemories((prev) => prev.filter((item) => item.id !== memoryId));
+            if (selectedMemoryId === memoryId) cancelMemoryEdit();
+            setMemoryError("");
+        } catch (error) {
+            setMemoryError(
+                error instanceof Error
+                    ? error.message
+                    : "Không thể xóa ký ức khỏi SQLite."
+            );
+        }
+    };
+
+    const handleClearAllMemories = async () => {
         if (!confirmClearMem) {
             setConfirmClearMem(true);
             window.setTimeout(() => setConfirmClearMem(false), 3500);
             return;
         }
-        setMemories([]);
-        setConfirmClearMem(false);
-        showToast("Đã xóa toàn bộ ký ức cục bộ");
+        try {
+            await clearMemories();
+            setMemories([]);
+            cancelMemoryEdit();
+            setConfirmClearMem(false);
+            setMemoryError("");
+            showToast("Đã xóa toàn bộ ký ức trong SQLite");
+        } catch (error) {
+            setMemoryError(
+                error instanceof Error
+                    ? error.message
+                    : "Không thể xóa ký ức khỏi SQLite."
+            );
+        }
     };
 
     const winMinimize = () => void getCurrentWindow().minimize().catch(() => { });
@@ -1302,8 +1443,32 @@ export default function SettingsApp() {
                             <>
                                 <h1 className="st-page-title">Bộ nhớ</h1>
                                 <p className="st-page-sub">
-                                    Log ký ức gần đây (tạm lưu trình duyệt; cấu trúc đã sẵn chỗ aliases để nối SQLite backend).
+                                    Ký ức và aliases được lưu trực tiếp trong SQLite của Stheno.
                                 </p>
+                                {memoryError && (
+                                    <div
+                                        role="alert"
+                                        style={{
+                                            marginBottom: 10,
+                                            padding: "9px 11px",
+                                            borderRadius: 8,
+                                            color: "#fecaca",
+                                            background: "rgba(248, 113, 113, 0.12)",
+                                            border: "1px solid rgba(248, 113, 113, 0.3)",
+                                            fontSize: 12,
+                                        }}
+                                    >
+                                        {memoryError}
+                                        <button
+                                            type="button"
+                                            className="st-btn"
+                                            style={{ marginLeft: 8 }}
+                                            onClick={() => void refreshMemories()}
+                                        >
+                                            Thử lại
+                                        </button>
+                                    </div>
+                                )}
 
                                 <div className="st-mem-add" style={{ flexWrap: "wrap" }}>
                                     <select
@@ -1314,13 +1479,42 @@ export default function SettingsApp() {
                                     >
                                         <option value="user">Người dùng</option>
                                         <option value="stheno">Stheno</option>
+                                        <option value="other">Khác</option>
+                                        <option value="unknown">Chưa phân loại</option>
+                                    </select>
+                                    <select
+                                        className="st-select"
+                                        style={{ minWidth: 125 }}
+                                        aria-label="Phân loại ký ức"
+                                        value={newMemCategory}
+                                        onChange={(e) => setNewMemCategory(e.target.value as MemoryCategory)}
+                                    >
+                                        <option value="fact">fact</option>
+                                        <option value="preference">preference</option>
+                                        <option value="goal">goal</option>
+                                        <option value="project">project</option>
+                                        <option value="event">event</option>
+                                        <option value="general">general</option>
+                                    </select>
+                                    <select
+                                        className="st-select"
+                                        style={{ minWidth: 90 }}
+                                        aria-label="Độ quan trọng"
+                                        value={newMemImportance}
+                                        onChange={(e) => setNewMemImportance(Number(e.target.value) as MemoryImportance)}
+                                    >
+                                        <option value={1}>Mức 1</option>
+                                        <option value={2}>Mức 2</option>
+                                        <option value={3}>Mức 3</option>
+                                        <option value={4}>Mức 4</option>
+                                        <option value={5}>Mức 5</option>
                                     </select>
                                     <input
                                         className="st-input"
                                         placeholder="Thêm ký ức mới..."
                                         value={newMemText}
                                         onChange={(e) => setNewMemText(e.target.value)}
-                                        onKeyDown={(e) => e.key === "Enter" && handleAddMemory()}
+                                        onKeyDown={(e) => e.key === "Enter" && handleSubmitMemory()}
                                     />
                                     <input
                                         className="st-input"
@@ -1328,11 +1522,16 @@ export default function SettingsApp() {
                                         placeholder="Aliases (vd: Dũng, cậu)"
                                         value={newMemAliases}
                                         onChange={(e) => setNewMemAliases(e.target.value)}
-                                        onKeyDown={(e) => e.key === "Enter" && handleAddMemory()}
+                                        onKeyDown={(e) => e.key === "Enter" && handleSubmitMemory()}
                                     />
-                                    <button type="button" className="st-btn primary" onClick={handleAddMemory}>
-                                        Thêm
+                                    <button type="button" className="st-btn primary" onClick={handleSubmitMemory}>
+                                        {selectedMemoryId === null ? "Thêm" : "Sửa"}
                                     </button>
+                                    {selectedMemoryId !== null && (
+                                        <button type="button" className="st-btn" onClick={cancelMemoryEdit}>
+                                            Hủy
+                                        </button>
+                                    )}
                                 </div>
 
                                 <div className="st-mem-toolbar" style={{ flexWrap: "wrap" }}>
@@ -1342,6 +1541,8 @@ export default function SettingsApp() {
                                             ["pinned", "Đã ghim"],
                                             ["user", "Người dùng"],
                                             ["stheno", "Stheno"],
+                                            ["other", "Khác"],
+                                            ["unknown", "Chưa phân loại"],
                                         ] as const
                                     ).map(([val, label]) => (
                                         <button
@@ -1372,23 +1573,52 @@ export default function SettingsApp() {
                                 </div>
 
                                 <div className="st-card">
-                                    {filteredMemories.length === 0 ? (
+                                    {memoriesLoading ? (
+                                        <div className="st-row">
+                                            <span className="st-row-desc">Đang tải ký ức từ SQLite...</span>
+                                        </div>
+                                    ) : filteredMemories.length === 0 ? (
                                         <div className="st-row">
                                             <span className="st-row-desc">Không có ký ức nào khớp bộ lọc.</span>
                                         </div>
                                     ) : (
                                         filteredMemories.map((m) => (
-                                            <div key={m.id} className="st-row">
-                                                <div className="st-row-info">
+                                            <div
+                                                key={m.id}
+                                                className={`st-row ${selectedMemoryId === m.id ? "st-mem-selected" : ""}`}
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() => selectMemoryForEdit(m)}
+                                            >
+                                                <div
+                                                    className="st-row-info"
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    aria-label={`Chọn ký ức để sửa: ${m.text}`}
+                                                    onClick={() => selectMemoryForEdit(m)}
+                                                    onKeyDown={(event) => {
+                                                        if (event.key === "Enter" || event.key === " ") {
+                                                            event.preventDefault();
+                                                            selectMemoryForEdit(m);
+                                                        }
+                                                    }}
+                                                >
                                                     <div className="st-row-title">
                                                         <span className={`st-badge ${m.subject}`}>
-                                                            {m.subject === "user" ? "Dũng" : "Stheno"}
+                                                            {m.subject === "user"
+                                                                ? "Dũng"
+                                                                : m.subject === "stheno"
+                                                                    ? "Stheno"
+                                                                    : m.subject === "other"
+                                                                        ? "Khác"
+                                                                        : "Chưa phân loại"}
                                                         </span>
                                                         {m.text}
                                                     </div>
                                                     <div className="st-row-desc">
                                                         {m.pinned ? "Đã ghim · " : ""}
                                                         {m.createdAt}
+                                                        {m.category !== "general" ? ` · ${m.category}` : ""}
+                                                        {` · Mức quan trọng ${m.importance}/5`}
                                                         {m.aliases && m.aliases.length > 0
                                                             ? ` · Aliases: ${m.aliases.join(", ")}`
                                                             : ""}
@@ -1398,22 +1628,20 @@ export default function SettingsApp() {
                                                     <button
                                                         type="button"
                                                         className="st-btn"
-                                                        onClick={() =>
-                                                            setMemories((prev) =>
-                                                                prev.map((it) =>
-                                                                    it.id === m.id ? { ...it, pinned: !it.pinned } : it
-                                                                )
-                                                            )
-                                                        }
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            void handleToggleMemoryPin(m);
+                                                        }}
                                                     >
                                                         {m.pinned ? "Bỏ ghim" : "Ghim"}
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="st-btn danger"
-                                                        onClick={() =>
-                                                            setMemories((prev) => prev.filter((it) => it.id !== m.id))
-                                                        }
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            void handleDeleteMemory(m.id);
+                                                        }}
                                                     >
                                                         Xóa
                                                     </button>

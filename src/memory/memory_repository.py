@@ -311,3 +311,233 @@ class MemoryRepository:
                 ).fetchall()
 
             return [dict(row) for row in rows]
+
+    def list_settings_memories(self) -> list[dict]:
+        with self.database.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT m.id, m.subject, m.category, m.content, m.importance,
+                       m.pinned, m.created_at, ma.alias
+                FROM memories m
+                LEFT JOIN memory_aliases ma
+                    ON ma.memory_id = m.id
+                   AND ma.alias IS NOT NULL
+                   AND TRIM(ma.alias) != ''
+                ORDER BY m.importance DESC, m.id DESC, ma.id ASC
+                """
+            ).fetchall()
+
+        memories: dict[int, dict] = {}
+        for row in rows:
+            memory_id = int(row["id"])
+            memory = memories.setdefault(
+                memory_id,
+                {
+                    "id": memory_id,
+                    "subject": row["subject"],
+                    "category": row["category"],
+                    "content": row["content"],
+                    "importance": row["importance"],
+                    "pinned": bool(row["pinned"]),
+                    "created_at": row["created_at"],
+                    "aliases": [],
+                },
+            )
+            if row["alias"] is not None:
+                memory["aliases"].append(row["alias"])
+        return list(memories.values())
+
+    @staticmethod
+    def _normalize_settings_memory_fields(
+        subject: str,
+        content: str,
+        aliases: list[str],
+        category: str,
+        importance: int,
+    ) -> tuple[str, str, list[str], str, int]:
+        valid_subjects = {"user", "stheno", "other", "unknown"}
+        valid_categories = {
+            "fact",
+            "preference",
+            "goal",
+            "project",
+            "event",
+            "general",
+        }
+        if not isinstance(subject, str):
+            raise ValueError("Subject must be a string.")
+        if not isinstance(content, str):
+            raise ValueError("Content must be a string.")
+        if not isinstance(category, str):
+            raise ValueError("Category must be a string.")
+        subject = subject.strip().lower()
+        content = content.strip()
+        category = category.strip()
+        if subject not in valid_subjects:
+            raise ValueError(f"Invalid subject: {subject}")
+        if not content:
+            raise ValueError("Content cannot be empty.")
+        if category not in valid_categories:
+            raise ValueError(f"Invalid category: {category}")
+        if type(importance) is not int or not 1 <= importance <= 5:
+            raise ValueError("Importance must be an integer between 1 and 5.")
+        if not isinstance(aliases, list) or any(
+            not isinstance(alias, str) for alias in aliases
+        ):
+            raise ValueError("Aliases must be a list of strings.")
+        clean_aliases = list(
+            dict.fromkeys(alias.strip() for alias in aliases if alias.strip())
+        )
+        return subject, content, clean_aliases, category, importance
+
+    def create_settings_memory(
+        self,
+        subject: str,
+        content: str,
+        aliases: list[str],
+        category: str = "general",
+        importance: int = 1,
+    ) -> int:
+        subject, content, clean_aliases, category, importance = (
+            self._normalize_settings_memory_fields(
+                subject, content, aliases, category, importance
+            )
+        )
+        with self.database.connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO memories (subject, category, content, importance)
+                VALUES (?, ?, ?, ?)
+                """,
+                (subject, category, content, importance),
+            )
+            memory_id = int(cursor.lastrowid)
+            self._insert_settings_alias(conn, memory_id, None, content)
+            for alias in clean_aliases:
+                self._insert_settings_alias(conn, memory_id, alias, content)
+        return memory_id
+
+    def update_settings_memory(
+        self,
+        memory_id: int,
+        subject: str,
+        content: str,
+        aliases: list[str],
+        category: str,
+        importance: int,
+    ) -> bool:
+        if type(memory_id) is not int or memory_id <= 0:
+            raise ValueError("Invalid memory_id.")
+        subject, content, clean_aliases, category, importance = (
+            self._normalize_settings_memory_fields(
+                subject, content, aliases, category, importance
+            )
+        )
+        with self.database.connect() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM memories WHERE id = ?", (memory_id,)
+            ).fetchone()
+            if exists is None:
+                return False
+
+            conn.execute(
+                """
+                UPDATE memories
+                SET subject = ?, category = ?, content = ?, importance = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (subject, category, content, importance, memory_id),
+            )
+            conn.execute(
+                "DELETE FROM memory_aliases WHERE memory_id = ?", (memory_id,)
+            )
+            has_embeddings = conn.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'memory_embeddings'
+                """
+            ).fetchone()
+            if has_embeddings:
+                self._upsert_embedding(conn, memory_id, content)
+            else:
+                self._insert_settings_alias(conn, memory_id, None, content)
+            for alias in clean_aliases:
+                self._insert_settings_alias(conn, memory_id, alias, content)
+        return True
+
+    def _insert_settings_alias(
+        self,
+        conn: sqlite3.Connection,
+        memory_id: int,
+        alias: str | None,
+        content: str,
+    ) -> None:
+        text = f"{alias} - {content}" if alias else content
+        vector = self.embedder.embed_message(
+            user_message=text,
+            db_path=None,
+            conversation_id=None,
+            prev_user_turns=0,
+            map_pronouns=False,
+            trim_noise=False,
+            return_query_text=False,
+        )
+        vector_arr = np.ascontiguousarray(vector, dtype="<f4")
+        conn.execute(
+            """
+            INSERT INTO memory_aliases (memory_id, alias, embedding)
+            VALUES (?, ?, ?)
+            """,
+            (memory_id, alias, sqlite3.Binary(vector_arr.tobytes())),
+        )
+
+    def set_settings_memory_pinned(self, memory_id: int, pinned: bool) -> bool:
+        if type(memory_id) is not int or memory_id <= 0:
+            raise ValueError("Invalid memory_id.")
+        if type(pinned) is not bool:
+            raise ValueError("Pinned must be a boolean.")
+        with self.database.connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE memories
+                SET pinned = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (int(pinned), memory_id),
+            )
+        return cursor.rowcount > 0
+
+    def delete_settings_memory(self, memory_id: int) -> bool:
+        if type(memory_id) is not int or memory_id <= 0:
+            raise ValueError("Invalid memory_id.")
+        with self.database.connect() as conn:
+            has_embeddings = conn.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'memory_embeddings'
+                """
+            ).fetchone()
+            if has_embeddings:
+                conn.execute(
+                    "DELETE FROM memory_embeddings WHERE memory_id = ?",
+                    (memory_id,),
+                )
+            cursor = conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+        return cursor.rowcount > 0
+
+    def clear_settings_memories(self) -> int:
+        with self.database.connect() as conn:
+            has_embeddings = conn.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'memory_embeddings'
+                """
+            ).fetchone()
+            if has_embeddings:
+                conn.execute("DELETE FROM memory_embeddings")
+            cursor = conn.execute("DELETE FROM memories")
+        return cursor.rowcount

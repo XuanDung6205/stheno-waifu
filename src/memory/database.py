@@ -189,6 +189,14 @@ class Database:
 
                 print("[MIGRATION] Added memories.subject")
 
+            if "pinned" not in columns:
+                conn.execute("""
+                    ALTER TABLE memories
+                    ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0
+                    CHECK(pinned IN (0, 1))
+                """)
+
+                print("[MIGRATION] Added memories.pinned")
             
             # Add embedding column to memories
             if "embedding" not in columns:

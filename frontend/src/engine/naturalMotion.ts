@@ -73,6 +73,8 @@ export interface NaturalMotionController {
     getIdleState: () => IdleDirectorState;
     triggerBlink: (double?: boolean) => void;
     triggerStarEyes: (durationSec?: number) => void;
+    setMusicEnabled: (enabled: boolean) => void;
+    setMusicBands: (bands: ArrayLike<number> | null) => void;
     setAssistantState: (state: AssistantState) => void;
     getParameterIds: () => string[];
     destroy: () => void;
@@ -369,6 +371,24 @@ export function attachNaturalMotion(
     let pokeExprAmount = 0;
     let starEyeTimeLeft = 0;
     let starEyeAmount = 0;
+    // Hiệu ứng nhún nhảy theo nhạc (từ 24 dải tần stheno://audio-bands)
+    let musicEnabled = true;
+    let musicRawBass = 0;
+    let musicRawMid = 0;
+    let musicRawEnergy = 0;
+    let lastMusicInputAt = -Infinity;
+    let musicBass = 0;
+    let musicBassAvg = 0;
+    let musicPrevBass = 0;
+    let musicEnergy = 0;
+    let lastBeatAt = 0;
+    let musicBeatDir: -1 | 1 = 1;
+    let musicDip = 0;
+    let musicNodPulse = 0;
+    let musicSwayTarget = 0;
+    let musicSway = 0;
+    let musicDancePrio = 0;
+    let musicDanceW = 0;
 
     const triggerWakePulse = (strength = 1) => {
         wakeReact = Math.max(wakeReact, clamp(strength, 0.35, 1));

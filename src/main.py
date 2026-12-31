@@ -13,9 +13,11 @@ from dataclasses import dataclass
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 
 from src.core.conversation import Conversation
+from src.memory.memory_repository import MemoryRepository
 from src.voice.voice_controller import SthenoVoice
 
 ENABLE_NER = False  # Giữ giống cli.py để tiết kiệm ~500 MB RAM
@@ -96,6 +98,20 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:1420",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
+    ],
+    allow_origin_regex=(
+        r"^(https?://(localhost|127\.0\.0\.1|tauri\.localhost)(:\d+)?|tauri://localhost)$"
+    ),
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
+)
 
 
 @dataclass
@@ -110,6 +126,92 @@ async def health() -> dict[str, Any]:
         "ok": True,
         "tts_ready": voice_engine is not None and voice_engine.is_worker_alive,
     }
+
+
+def get_memory_repository() -> MemoryRepository:
+    if conversation is None:
+        raise HTTPException(status_code=503, detail="Backend chưa sẵn sàng.")
+    return conversation.memoryRepository
+
+
+@app.get("/api/memories")
+def list_memories() -> list[dict[str, Any]]:
+    return get_memory_repository().list_settings_memories()
+
+
+@app.post("/api/memories")
+def create_memory(payload: dict[str, Any]) -> dict[str, Any]:
+    repository = get_memory_repository()
+    try:
+        memory_id = repository.create_settings_memory(
+            subject=payload.get("subject", "user"),
+            content=payload.get("content", ""),
+            aliases=payload.get("aliases", []),
+            category=payload.get("category", "general"),
+            importance=payload.get("importance", 1),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    memory = next(
+        item
+        for item in repository.list_settings_memories()
+        if item["id"] == memory_id
+    )
+    return memory
+
+
+@app.put("/api/memories/{memory_id}")
+def edit_memory(memory_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    repository = get_memory_repository()
+    try:
+        updated = repository.update_settings_memory(
+            memory_id=memory_id,
+            subject=payload.get("subject", ""),
+            content=payload.get("content", ""),
+            aliases=payload.get("aliases", []),
+            category=payload.get("category", ""),
+            importance=payload.get("importance"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ký ức.")
+    return next(
+        item
+        for item in repository.list_settings_memories()
+        if item["id"] == memory_id
+    )
+
+
+@app.patch("/api/memories/{memory_id}")
+def update_memory(memory_id: int, payload: dict[str, Any]) -> dict[str, bool]:
+    if "pinned" not in payload or type(payload["pinned"]) is not bool:
+        raise HTTPException(status_code=400, detail="Pinned must be a boolean.")
+    try:
+        updated = get_memory_repository().set_settings_memory_pinned(
+            memory_id, payload["pinned"]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ký ức.")
+    return {"ok": True}
+
+
+@app.delete("/api/memories/{memory_id}")
+def delete_memory(memory_id: int) -> dict[str, bool]:
+    try:
+        deleted = get_memory_repository().delete_settings_memory(memory_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ký ức.")
+    return {"ok": True}
+
+
+@app.delete("/api/memories")
+def clear_memories() -> dict[str, int]:
+    return {"deleted": get_memory_repository().clear_settings_memories()}
 
 
 @app.websocket("/ws/stheno")
