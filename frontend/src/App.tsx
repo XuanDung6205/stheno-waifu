@@ -56,7 +56,7 @@ import {
 import { TTSLipSyncPlayer } from "./engine/ttsLipSyncPlayer";
 import { createBargeInDetector } from "./engine/bargeInDetector";
 import { getAudioInputConstraints } from "./engine/audioInput";
-
+import { createChinGrab, type ChinGrabHandle } from "./engine/chinGrab";
 
 interface SttCapture {
   stream: MediaStream;
@@ -101,6 +101,35 @@ function resolveEntranceMode(mode: EntranceSettingMode): EntranceMode {
   return picked;
 }
 
+const CHIN_LINES = {
+  shy: [
+    "Ơ... sao tự nhiên nâng cằm vậy!",
+    "Này, ngại đấy đừng có túm cằm mà...",
+  ],
+  blep: [
+    "Lêu lêu, định điều khiển mặt mình à~",
+    "Bị túm cằm cũng dễ thương chứ bộ!",
+  ],
+  star: [
+    "Ồ! Đang được nựng à? Mắt sáng lên luôn nè!",
+    "Oa, nâng cao nữa đi, thích thế!",
+  ],
+  bean: [
+    "Hả? Sao tự nhiên quay mình qua lại vậy...",
+    "Ơ... đứng hình mất 5 giây rồi nè.",
+  ],
+  pout: [
+    "Hứ! Mặt mình không phải cần analog đâu nha!",
+    "Thả ra đi, lắc mãi mỏi cổ rồi đấy!",
+  ],
+} as const;
+
+const CHEEK_POKE_LINES = [
+  "Ơ... sao lại chọt má vậy!",
+  "Má không phải bánh bao đâu nha!",
+  "Này, ngại đấy...",
+];
+
 const HEADPAT_LINES = [
   "Hửm? Tự nhiên xoa đầu nữa à...",
   "Ưm... dễ chịu thật đấy~",
@@ -130,6 +159,12 @@ const POUT_LINES = [
   "Phồng má rồi đấy, lo mà dỗ đi!",
 ];
 
+const EAR_POKE_LINES = [
+  "Áá! Đừng có chạm vào tai mèo mà, nhột muốn xỉu!",
+  "Hyaa! Tai là chỗ nhạy cảm đó đồ ngốc!",
+  "Ư... sao cứ hay chọt lén tai người ta thế...",
+];
+
 export default function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<NaturalMotionController | null>(null);
@@ -140,6 +175,8 @@ export default function App() {
   const vfxElRef = useRef<HTMLDivElement | null>(null);
   const vfxRef = useRef<ReturnType<typeof createVfxOverlay> | null>(null);
   const pokeHandleRef = useRef<PokeDetectorHandle | null>(null);
+  const chinGrabRef = useRef<ChinGrabHandle | null>(null);
+  const lastChinReplyAtRef = useRef(0);
   const vizCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const vizRef = useRef<AudioVisualizerController | null>(null);
   const angryActiveRef = useRef(false);
@@ -527,8 +564,8 @@ export default function App() {
       };
     }
 
-    let zoomScale = 1;
-    let zoomOffsetY = 0;
+    // let zoomScale = 1;
+    // let zoomOffsetY = 0;
     document.documentElement.style.setProperty("--stheno-zoom-scale", "1");
     document.documentElement.style.setProperty("--stheno-zoom-head-delta", "0px");
     document.documentElement.style.setProperty("--stheno-zoom-offset-y", "0px");
@@ -619,8 +656,8 @@ export default function App() {
           el.dataset.active = level > 0.01 ? "true" : "false";
         },
         onZoomFrame: (scale, headDeltaY, offsetY) => {
-          zoomScale = scale;
-          zoomOffsetY = offsetY;
+          // zoomScale = scale;
+          // zoomOffsetY = offsetY;
 
           document.documentElement.style.setProperty("--stheno-zoom-scale", scale.toString());
           document.documentElement.style.setProperty(
@@ -731,6 +768,8 @@ export default function App() {
         const dispose = await attachDesktopCursor({
           canvas: instance.canvas,
           controller: motionController,
+          faceZone: { uMin: 0.35, uMax: 0.65, vMin: 0.112, vMax: 0.150 },
+          isFlinchEnabled: () => settingsRef.current.pokeEnabled,
         });
         if (cancelled) {
           dispose();
@@ -748,15 +787,7 @@ export default function App() {
         const dispose = await attachHeadpatDetector({
           canvas: instance.canvas,
           controller: motionController,
-          getHeadZone: () => {
-            const height = Math.max(1, window.innerHeight);
-            return {
-              xMin: 0.5 + (0.18 - 0.5) * zoomScale,
-              xMax: 0.5 + (0.82 - 0.5) * zoomScale,
-              yMin: (0.55 * height + (0.09 - 0.55) * height * zoomScale + zoomOffsetY) / height,
-              yMax: (0.55 * height + (0.28 - 0.55) * height * zoomScale + zoomOffsetY) / height,
-            };
-          },
+          headZone: { uMin: 0.35, uMax: 0.65, vMin: -0.01, vMax: 0.110 },
           isEnabled: () => settingsRef.current.headpatEnabled,
           onPatStart: () => {
             if (speechRef.current.isSpeaking) return;
@@ -801,12 +832,15 @@ export default function App() {
         const poke = createPokeDetector({
           controller: motionController,
           runaway: runaway ?? undefined,
+          cheekZone: { uMin: 0.40, uMax: 0.63, vMin: 0.137, vMax: 0.174 },
+          earLeftZone: { uMin: 0.29, uMax: 0.44, vMin: -0.01, vMax: 0.095 },
+          earRightZone: { uMin: 0.56, uMax: 0.71, vMin: -0.01, vMax: 0.095 },
           isPouting: () => angryActiveRef.current,
           isRunawayEnabled: () =>
             settingsRef.current.pokeEnabled &&
             settingsRef.current.runawayEnabled &&
             !settingsRef.current.positionLocked,
-          onPoke: ({ escalated }) => {
+          onPoke: ({ escalated, zone }) => {
             const now = performance.now();
             if (speechRef.current.isSpeaking) return;
             if (escalated) {
@@ -814,6 +848,19 @@ export default function App() {
               lastPoutReplyAtRef.current = now;
               const line = POUT_LINES[Math.floor(Math.random() * POUT_LINES.length)];
               speechRef.current.say(line);
+            } else if (zone === "cheek") {
+              if (now - lastPokeReplyAtRef.current < 2200) return;
+              lastPokeReplyAtRef.current = now;
+              const line =
+                CHEEK_POKE_LINES[Math.floor(Math.random() * CHEEK_POKE_LINES.length)];
+              speechRef.current.say(line);
+            } else if (zone === "ear") {
+              if (now - lastPokeReplyAtRef.current < 2200) return;
+              lastPokeReplyAtRef.current = now;
+              const line =
+                EAR_POKE_LINES[Math.floor(Math.random() * EAR_POKE_LINES.length)];
+              speechRef.current.say(line);
+
             } else {
               if (now - lastPokeReplyAtRef.current < 2600) return;
               lastPokeReplyAtRef.current = now;
@@ -823,6 +870,21 @@ export default function App() {
           },
         });
         pokeHandleRef.current = poke;
+        const chinGrab = createChinGrab({
+          controller: motionController,
+          chinZone: { uMin: 0.42, uMax: 0.58, vMin: 0.170, vMax: 0.204 },
+          isEnabled: () => settingsRef.current.pokeEnabled,
+          onMoodChange: (mood) => {
+            const now = performance.now();
+            if (speechRef.current.isSpeaking) return;
+            const cooldown = mood === "pout" ? 1800 : 2800;
+            if (now - lastChinReplyAtRef.current < cooldown) return;
+            lastChinReplyAtRef.current = now;
+            const pool = CHIN_LINES[mood];
+            speechRef.current.say(pool[Math.floor(Math.random() * pool.length)]);
+          },
+        });
+        chinGrabRef.current = chinGrab;
       } catch (dragErr) {
         console.warn("[Stheno] Không gắn được dragInertia:", dragErr);
       }
@@ -926,6 +988,8 @@ export default function App() {
       disposeCursor = null;
       pokeHandleRef.current?.dispose();
       pokeHandleRef.current = null;
+      chinGrabRef.current?.dispose();
+      chinGrabRef.current = null;
       controller?.destroy();
       controllerRef.current = null;
       if (model) {
@@ -1627,6 +1691,7 @@ export default function App() {
     e.preventDefault();
     const positionLocked = settingsRef.current.positionLocked;
     if (!positionLocked) runawayRef.current?.cancel();
+    if (chinGrabRef.current?.tryStart(e)) return;
     if (settingsRef.current.pokeEnabled) {
       pokeHandleRef.current?.handlePointerDown(e);
     }

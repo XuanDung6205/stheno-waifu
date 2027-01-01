@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { NaturalMotionController } from "./naturalMotion";
+import type { ModelUVZone, NaturalMotionController } from "./naturalMotion";
 
 interface CursorPayload {
     x: number;
@@ -15,15 +15,40 @@ interface DesktopCursorOptions {
     controller: NaturalMotionController;
     /** Ngưỡng alpha (0..255) coi là trúng nhân vật. */
     alphaThreshold?: number;
-    /** Vị trí khuôn mặt trong khung (tỉ lệ 0..1). */
+    /** Vị trí khuôn mặt trong khung (tỉ lệ 0..1) dùng làm tâm lookAt. */
     faceAnchor?: { x: number; y: number };
+    /** Vùng mặt theo tọa độ UV chuẩn hóa của model (0..1) để bắt lia chuột né */
+    faceZone?: ModelUVZone;
+    /** Bật/tắt phản xạ giật mình khi lia chuột trước mặt */
+    isFlinchEnabled?: () => boolean;
     /** Bật true để in log hit / alpha / ignore (giới hạn 4 lần/giây) */
     debug?: boolean;
 }
 
+const DEFAULT_FACE_ZONE: ModelUVZone = {
+    uMin: 0.22,
+    uMax: 0.78,
+    vMin: 0.13,
+    vMax: 0.34,
+};
+const FLINCH_MIN_SPEED_PX_S = 680; // tự nhân theo zoom
+const FLINCH_REVERSALS_NEEDED = 2; // 2 lần đảo chiều (trái -> phải -> trái)
+const FLINCH_WINDOW_MS = 900;
+const FLINCH_COOLDOWN_MS = 2200;
+const FLINCH_MIN_DX_PX = 8; // tự nhân theo zoom
+
 let activeGeneration = 0;
 let invalidateHandler: (() => void) | null = null;
 let desktopDragging = false;
+let chinGrabbing = false;
+
+export function setChinGrabbing(active: boolean) {
+    chinGrabbing = active;
+}
+
+export function isChinGrabbing(): boolean {
+    return chinGrabbing;
+}
 
 export function setDesktopDragging(active: boolean) {
     desktopDragging = active;
@@ -33,10 +58,20 @@ export function isDesktopDragging(): boolean {
     return desktopDragging;
 }
 
-
 /** Gọi ngay sau khi startDragging() kết thúc để đồng bộ lại trạng thái click-through */
 export function invalidateCursorIgnore() {
     invalidateHandler?.();
+}
+
+function isInsideUVZone(
+    controller: NaturalMotionController,
+    px: number,
+    py: number,
+    zone: ModelUVZone
+): boolean {
+    const uv = controller.screenToModelUV(px, py);
+    if (!uv) return false;
+    return uv.u >= zone.uMin && uv.u <= zone.uMax && uv.v >= zone.vMin && uv.v <= zone.vMax;
 }
 
 function findHitTarget(x: number, y: number): HTMLElement | null {
@@ -86,6 +121,8 @@ export async function attachDesktopCursor({
     controller,
     alphaThreshold = 20,
     faceAnchor = { x: 0.5, y: 0.25 },
+    faceZone = DEFAULT_FACE_ZONE,
+    isFlinchEnabled,
     debug = false,
 }: DesktopCursorOptions): Promise<() => void> {
     const myGen = ++activeGeneration;
@@ -109,6 +146,95 @@ export async function attachDesktopCursor({
     let updating = false;
     let disposed = false;
     let lastLogAt = 0;
+
+    // Theo dõi vẫy/lia chuột nhanh qua lại sát trước mặt
+    let prevX = 0;
+    let prevY = 0;
+    let prevAt = 0;
+    let lastSwipeDir: -1 | 0 | 1 = 0;
+    let lastSwipeAt = 0;
+    let swipeReversalTimes: number[] = [];
+    let flinchCooldownUntil = 0;
+
+    const resetSwipe = () => {
+        prevAt = 0;
+        lastSwipeDir = 0;
+        swipeReversalTimes = [];
+    };
+
+    const checkFaceFlinch = (x: number, y: number, inside: boolean) => {
+        const flinchAllowed =
+            inside &&
+            !desktopDragging &&
+            !chinGrabbing &&
+            (isFlinchEnabled?.() ?? true) &&
+            !controller.isHeadpatting() &&
+            !controller.isChinGrabbing();
+        if (!flinchAllowed) {
+            resetSwipe();
+            return;
+        }
+
+        const now = performance.now();
+        if (prevAt <= 0 || now - prevAt > 180) {
+            prevX = x;
+            prevY = y;
+            prevAt = now;
+            return;
+        }
+
+        const dtMs = now - prevAt;
+        if (dtMs < 8) return;
+
+        const dx = x - prevX;
+        const midX = (prevX + x) * 0.5;
+        const midY = (prevY + y) * 0.5;
+        prevX = x;
+        prevY = y;
+        prevAt = now;
+
+        if (now < flinchCooldownUntil) return;
+
+        const nearFace =
+            isInsideUVZone(controller, x, y, faceZone) ||
+            isInsideUVZone(controller, midX, midY, faceZone);
+        if (!nearFace) return;
+
+        const zoom = Math.max(0.4, controller.getZoom().current || 1);
+        const minSpeedPxS = FLINCH_MIN_SPEED_PX_S * zoom;
+        const minDxPx = FLINCH_MIN_DX_PX * zoom;
+        const vx = (dx / dtMs) * 1000;
+        if (Math.abs(dx) < minDxPx || Math.abs(vx) < minSpeedPxS) {
+            return;
+        }
+
+        if (lastSwipeDir !== 0 && now - lastSwipeAt > FLINCH_WINDOW_MS) {
+            lastSwipeDir = 0;
+            swipeReversalTimes = [];
+        }
+
+        const dir: -1 | 1 = vx > 0 ? 1 : -1;
+        if (lastSwipeDir === 0) {
+            lastSwipeDir = dir;
+            lastSwipeAt = now;
+            return;
+        }
+
+        if (dir !== lastSwipeDir) {
+            lastSwipeDir = dir;
+            lastSwipeAt = now;
+            swipeReversalTimes.push(now);
+            swipeReversalTimes = swipeReversalTimes.filter((t) => now - t <= FLINCH_WINDOW_MS);
+
+            if (swipeReversalTimes.length >= FLINCH_REVERSALS_NEEDED) {
+                flinchCooldownUntil = now + FLINCH_COOLDOWN_MS;
+                resetSwipe();
+                controller.triggerFaceFlinch(dir);
+            }
+        } else {
+            lastSwipeAt = now;
+        }
+    };
 
     const flushIgnore = async () => {
         if (disposed || myGen !== activeGeneration || updating || pendingIgnore === null) {
@@ -141,8 +267,7 @@ export async function attachDesktopCursor({
 
     const applyIgnore = (ignore: boolean, force = false) => {
         if (disposed || myGen !== activeGeneration) return;
-        // Đang kéo cửa sổ: giữ nguyên click-through = false, bỏ gl.readPixels để tránh stall GPU
-        if (desktopDragging) return;
+        if (desktopDragging || chinGrabbing) return;
         if (force) lastIgnore = null;
         pendingIgnore = ignore;
         void flushIgnore();
@@ -154,14 +279,13 @@ export async function attachDesktopCursor({
     invalidateHandler = resetCache;
     window.addEventListener("pointerup", resetCache);
 
-    // Ép đồng bộ lại true khi vừa mount (chặn kẹt false sau HMR / StrictMode)
     applyIgnore(true, true);
 
     const unlisten = await listen<CursorPayload>("cursor-global", (event) => {
         if (disposed || myGen !== activeGeneration) return;
         const { x, y, width, height, inside } = event.payload;
 
-        // 1. Nhìn theo chuột toàn màn hình
+        // 1. Nhìn theo chuột toàn màn hình + bắt phản xạ né khi lia nhanh trước mặt
         const faceX = width * faceAnchor.x;
         const faceY = height * faceAnchor.y;
         const horizontalReach = Math.max(1, width * 0.4);
@@ -169,6 +293,7 @@ export async function attachDesktopCursor({
         const nx = Math.max(-1, Math.min(1, (x - faceX) / horizontalReach));
         const ny = Math.max(-1, Math.min(1, -(y - faceY) / verticalReach));
         controller.setLookAt(nx, ny);
+        checkFaceFlinch(x, y, inside);
 
         // 2. Click-through
         if (!inside) {

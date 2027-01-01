@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import type { NaturalMotionController } from "./naturalMotion";
-import { isDesktopDragging } from "./desktopCursor"
+import type { ModelUVZone, NaturalMotionController } from "./naturalMotion";
+import { isDesktopDragging } from "./desktopCursor";
 
 interface CursorPayload {
     x: number;
@@ -10,43 +10,35 @@ interface CursorPayload {
     inside: boolean;
 }
 
-export interface HeadZone {
-    xMin: number;
-    xMax: number;
-    yMin: number;
-    yMax: number;
-}
-
 interface HeadpatDetectorOptions {
     canvas: HTMLCanvasElement;
     controller: NaturalMotionController;
-    /** Vùng đầu theo tỷ lệ 0..1 của cửa sổ */
-    headZone?: HeadZone;
-    /** Lấy lại vùng đầu nếu kích thước/vị trí model thay đổi theo zoom */
-    getHeadZone?: () => HeadZone;
+    /** Vùng đầu theo tọa độ UV chuẩn hóa của model (0..1) */
+    headZone?: ModelUVZone;
     /** Ngưỡng alpha tối thiểu để tính là chạm vào lưới đầu/tóc */
     alphaThreshold?: number;
     /** Bật/tắt lọc alpha WebGL (mặc định true) */
     useAlphaCheck?: boolean;
     /** Thời gian chờ giữa 2 lần phát câu thoại headpat (ms) */
     replyCooldownMs?: number;
-    /** Bật true để hiện khung đỏ đứt nét + thông số y / alpha / nhịp */
+    /** Bật true để hiện khung đỏ đứt nét + thông số u / v / zoom / alpha */
     debug?: boolean;
     onPatStart?: () => void;
     onPatEnd?: () => void;
     isEnabled?: () => boolean;
 }
 
-const DEFAULT_HEAD_ZONE: HeadZone = {
-    xMin: 0.18,
-    xMax: 0.82,
-    yMin: 0.09,
-    yMax: 0.28,
+const DEFAULT_HEAD_ZONE: ModelUVZone = {
+    uMin: 0.15,
+    uMax: 0.85,
+    vMin: -0.02,
+    vMax: 0.11,
 };
 
 const MISS_GRACE_MS = 220;
-const MIN_DIR_RUN_PX = 8;
+const MIN_DIR_RUN_PX = 6;
 const STROKE_WINDOW_MS = 1500;
+const PRE_PAT_GRACE_MS = 180;
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
@@ -90,7 +82,6 @@ export async function attachHeadpatDetector({
     canvas,
     controller,
     headZone = DEFAULT_HEAD_ZONE,
-    getHeadZone,
     alphaThreshold = 20,
     useAlphaCheck = true,
     replyCooldownMs = 7000,
@@ -128,10 +119,10 @@ export async function attachHeadpatDetector({
         debugEl = document.createElement("div");
         Object.assign(debugEl.style, {
             position: "fixed",
-            left: `${headZone.xMin * 100}%`,
-            top: `${headZone.yMin * 100}%`,
-            width: `${(headZone.xMax - headZone.xMin) * 100}%`,
-            height: `${(headZone.yMax - headZone.yMin) * 100}%`,
+            left: "0px",
+            top: "0px",
+            width: "0px",
+            height: "0px",
             border: "1.5px dashed #ff4d4f",
             background: "rgba(255, 77, 79, 0.08)",
             pointerEvents: "none",
@@ -153,7 +144,7 @@ export async function attachHeadpatDetector({
             fontFamily: "monospace",
             whiteSpace: "nowrap",
         });
-        debugLabel.textContent = `y:${headZone.yMin}..${headZone.yMax}`;
+        debugLabel.textContent = `v:${headZone.vMin}..${headZone.vMax}`;
         debugEl.appendChild(debugLabel);
         document.body.appendChild(debugEl);
     }
@@ -168,6 +159,7 @@ export async function attachHeadpatDetector({
     let strokeTimes: number[] = [];
     let lastHitAt = 0;
     let lastReplyAt = 0;
+    // let fastSwipeUntil = 0;
 
     let stopTimer: number | null = null;
     let leaveTimer: number | null = null;
@@ -220,21 +212,27 @@ export async function attachHeadpatDetector({
             stopPatting();
             return;
         }
-        if (isDesktopDragging()) return;
+        if (isDesktopDragging() || controller.isChinGrabbing()) {
+            if (patting) stopPatting();
+            return;
+        }
 
         const { x, y, width, height, inside } = event.payload;
         if (width <= 0 || height <= 0) return;
 
         const now = performance.now();
-        const nx = x / width;
-        const ny = y / height;
-        const currentHeadZone = getHeadZone?.() ?? headZone;
+        const zoom = Math.max(0.4, controller.getZoom().current || 1);
+        // const maxPatSpeedPxS = MAX_PAT_SPEED_PX_S * zoom;
+        const minDirRunPx = MIN_DIR_RUN_PX * zoom;
+
+        const uv = inside ? controller.screenToModelUV(x, y) : null;
         const inHeadRect =
             inside &&
-            nx >= currentHeadZone.xMin &&
-            nx <= currentHeadZone.xMax &&
-            ny >= currentHeadZone.yMin &&
-            ny <= currentHeadZone.yMax;
+            uv !== null &&
+            uv.u >= headZone.uMin &&
+            uv.u <= headZone.uMax &&
+            uv.v >= headZone.vMin &&
+            uv.v <= headZone.vMax;
 
         const inBubble = inside && isInsideVisibleBubble(x, y);
         const hasValidGl = Boolean(gl && !gl.isContextLost());
@@ -252,7 +250,30 @@ export async function attachHeadpatDetector({
             lastHitAt = now;
         }
 
-        const inGrace = inHeadRect && !blockedByBubble && lastHitAt > 0 && now - lastHitAt <= MISS_GRACE_MS;
+        const graceMs = patting ? MISS_GRACE_MS : PRE_PAT_GRACE_MS;
+        const inGrace =
+            inside &&
+            !blockedByBubble &&
+            lastHitAt > 0 &&
+            now - lastHitAt <= graceMs &&
+            (!patting || inHeadRect);
+
+        if (debugEl && inside) {
+            const tl = controller.modelUVToScreen(headZone.uMin, headZone.vMin);
+            const tr = controller.modelUVToScreen(headZone.uMax, headZone.vMin);
+            const bl = controller.modelUVToScreen(headZone.uMin, headZone.vMax);
+            const br = controller.modelUVToScreen(headZone.uMax, headZone.vMax);
+            if (tl && tr && bl && br) {
+                const left = clamp(Math.min(tl.x, tr.x, bl.x, br.x), 0, width);
+                const right = clamp(Math.max(tl.x, tr.x, bl.x, br.x), 0, width);
+                const top = clamp(Math.min(tl.y, tr.y, bl.y, br.y), 0, height);
+                const bottom = clamp(Math.max(tl.y, tr.y, bl.y, br.y), 0, height);
+                debugEl.style.left = `${left}px`;
+                debugEl.style.top = `${top}px`;
+                debugEl.style.width = `${Math.max(0, right - left)}px`;
+                debugEl.style.height = `${Math.max(0, bottom - top)}px`;
+            }
+        }
 
         if (debugLabel && inside) {
             const tag = blockedByBubble
@@ -264,11 +285,12 @@ export async function attachHeadpatDetector({
                     : inGrace
                         ? "GAP"
                         : "-";
-            debugLabel.textContent = `y:${ny.toFixed(2)} a:${alpha} s:${strokeTimes.length} ${tag}`;
+            const uStr = uv ? uv.u.toFixed(2) : "-";
+            const vStr = uv ? uv.v.toFixed(2) : "-";
+            debugLabel.textContent = `u:${uStr} v:${vStr} z:${zoom.toFixed(2)} a:${alpha} s:${strokeTimes.length} ${tag}`;
         }
 
-        if (!touchesMesh) {
-            // Lướt qua khe trống nhỏ trong phạm vi grace -> giữ nguyên nhịp, không reset
+        if (!touchesMesh || !uv) {
             if (inGrace) {
                 if (patting) refreshStopTimer();
                 return;
@@ -287,12 +309,13 @@ export async function attachHeadpatDetector({
 
         clearLeaveTimer();
 
-        const centerX = (currentHeadZone.xMin + currentHeadZone.xMax) / 2;
-        const halfW = Math.max(0.01, (currentHeadZone.xMax - currentHeadZone.xMin) / 2);
-        const strokeX = clamp((nx - centerX) / halfW, -1, 1);
+        const centerU = (headZone.uMin + headZone.uMax) / 2;
+        const halfW = Math.max(0.01, (headZone.uMax - headZone.uMin) / 2);
+        const strokeX = clamp((uv.u - centerU) / halfW, -1, 1);
 
         if (lastX === null) {
             lastX = x;
+            lastMoveAt = now;
             if (patting) {
                 controller.setHeadpat(true, strokeX);
                 refreshStopTimer();
@@ -301,12 +324,12 @@ export async function attachHeadpatDetector({
         }
 
         const dx = x - lastX;
-        lastX = x;
         if (Math.abs(dx) < 2) return;
+        lastX = x;
         const dtMs = lastMoveAt === null ? 33 : clamp(now - lastMoveAt, 16, 120);
         lastMoveAt = now;
-        const strokeVelX = clamp((dx / dtMs) * 1.8, -1, 1);
 
+        const strokeVelX = clamp((dx / dtMs) * 1.8, -1, 1);
         const dir: -1 | 1 = dx > 0 ? 1 : -1;
 
         if (dir === lastDir) {
@@ -318,13 +341,11 @@ export async function attachHeadpatDetector({
             return;
         }
 
-        if (lastDir === 0) {
+        if (lastDir === 0 || dirRunPx < minDirRunPx) {
             lastDir = dir;
             dirRunPx = Math.abs(dx);
             return;
         }
-
-        if (dirRunPx < MIN_DIR_RUN_PX) return;
 
         lastDir = dir;
         dirRunPx = Math.abs(dx);

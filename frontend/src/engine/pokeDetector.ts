@@ -1,12 +1,12 @@
 import type React from "react";
-import type { NaturalMotionController } from "./naturalMotion";
+import type { ModelUVZone, NaturalMotionController } from "./naturalMotion";
 import type { RunawayControllerHandle } from "./runawayController";
 
 export interface PokeInfo {
     count: number;
     escalated: boolean;
     side: -1 | 1;
-    zone: "head" | "body";
+    zone: "ear" | "head" | "cheek" | "body";
 }
 
 export interface PokeDetectorHandle {
@@ -21,6 +21,11 @@ export interface PokeDetectorOptions {
     angryThreshold?: number;
     /** Cửa sổ tính spam-click (ms) */
     windowMs?: number;
+    /** Vùng má theo tọa độ UV chuẩn hóa của model (0..1) */
+    cheekZone?: ModelUVZone;
+    /** Vùng tai mèo trái/phải theo tọa độ UV chuẩn hóa của model */
+    earLeftZone?: ModelUVZone;
+    earRightZone?: ModelUVZone;
     /** Chốt đang dỗi hay không để click tiếp khi còn dỗi sẽ gia hạn & nảy 💢 */
     isPouting?: () => boolean;
     /** Cho phép dùng cú chọt khi đang dỗi để kích hoạt runaway */
@@ -31,11 +36,32 @@ export interface PokeDetectorOptions {
 
 const MAX_TAP_MOVE_PX = 6;
 const MAX_TAP_DURATION_MS = 320;
+const DEFAULT_EAR_LEFT_ZONE: ModelUVZone = {
+    uMin: 0.29,
+    uMax: 0.44,
+    vMin: -0.01,
+    vMax: 0.095,
+};
+const DEFAULT_EAR_RIGHT_ZONE: ModelUVZone = {
+    uMin: 0.56,
+    uMax: 0.71,
+    vMin: -0.01,
+    vMax: 0.095,
+};
+const DEFAULT_CHEEK_ZONE: ModelUVZone = {
+    uMin: 0.26,
+    uMax: 0.74,
+    vMin: 0.17,
+    vMax: 0.29,
+};
 
 export function createPokeDetector({
     controller,
     angryThreshold = 3,
     windowMs = 2400,
+    cheekZone = DEFAULT_CHEEK_ZONE,
+    earLeftZone = DEFAULT_EAR_LEFT_ZONE,
+    earRightZone = DEFAULT_EAR_RIGHT_ZONE,
     isPouting,
     isRunawayEnabled = () => true,
     runaway,
@@ -95,17 +121,61 @@ export function createPokeDetector({
         pokeTimes.push(now);
         pokeTimes = pokeTimes.filter((t) => now - t <= windowMs);
 
-        const width = rect?.width || window.innerWidth || 1;
-        const height = rect?.height || window.innerHeight || 1;
-        const relX = clientX - (rect?.left ?? 0);
-        const relY = clientY - (rect?.top ?? 0);
+        const uv = controller.screenToModelUV(clientX, clientY);
+        const fallbackNormX = (clientX - (rect?.left ?? 0)) / (rect?.width || window.innerWidth || 1);
+        const fallbackNormY = (clientY - (rect?.top ?? 0)) / (rect?.height || window.innerHeight || 1);
 
-        const side: -1 | 1 = relX >= width / 2 ? 1 : -1;
-        const zone: "head" | "body" = relY / height <= 0.3 ? "head" : "body";
+        const isEarLeft =
+            uv !== null &&
+            uv.u >= earLeftZone.uMin &&
+            uv.u <= earLeftZone.uMax &&
+            uv.v >= earLeftZone.vMin &&
+            uv.v <= earLeftZone.vMax;
+        const isEarRight =
+            uv !== null &&
+            uv.u >= earRightZone.uMin &&
+            uv.u <= earRightZone.uMax &&
+            uv.v >= earRightZone.vMin &&
+            uv.v <= earRightZone.vMax;
+        const isEar = isEarLeft || isEarRight;
+
+        const side: -1 | 1 = isEarLeft
+            ? -1
+            : isEarRight
+                ? 1
+                : uv
+                    ? uv.u >= 0.5 ? 1 : -1
+                    : fallbackNormX >= 0.5 ? 1 : -1;
+        const isCheek =
+            !isEar &&
+            uv !== null &&
+            uv.u >= cheekZone.uMin &&
+            uv.u <= cheekZone.uMax &&
+            uv.v >= cheekZone.vMin &&
+            uv.v <= cheekZone.vMax;
+        const zone: PokeInfo["zone"] = isEar
+            ? "ear"
+            : isCheek
+                ? "cheek"
+                : uv !== null
+                    ? uv.v < cheekZone.vMin
+                        ? "head"
+                        : "body"
+                    : fallbackNormY <= 0.3
+                        ? "head"
+                        : "body";
         const wasAlreadyPouting = Boolean(isPouting?.());
         const escalated = wasAlreadyPouting || pokeTimes.length >= angryThreshold;
 
-        controller.triggerPoke(side, escalated);
+        if (zone === "ear" && !escalated) {
+            controller.triggerPoke(side, false);
+            controller.triggerEarSlump(side);
+        } else if (zone === "cheek" && !escalated) {
+            controller.triggerCheekPoke(side);
+        } else {
+            controller.triggerPoke(side, escalated);
+        }
+
         if (wasAlreadyPouting && isRunawayEnabled()) {
             runaway?.notifyPokeWhilePouting(side);
         }

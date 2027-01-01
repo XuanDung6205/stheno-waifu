@@ -549,7 +549,7 @@ export default function QuickMenuApp() {
                             background: "transparent",
                             border: "none",
                             color: "rgba(244, 246, 251, 0.75)",
-                            fontSize: 11,
+                            fontSize: 14,
                             cursor: "pointer",
                             padding: 0,
                             whiteSpace: "nowrap",
