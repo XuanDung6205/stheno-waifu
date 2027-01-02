@@ -493,11 +493,15 @@ export default function App() {
         const et = edgeTuckRef.current;
         const prevKind = prevActivityKindRef.current;
         const isYtFullscreen =
-          kind === "video" && site === "youtube" && Boolean(info.is_fullscreen);
+          s.youtubeFullscreenHideEnabled &&
+          kind === "video" &&
+          site === "youtube" &&
+          Boolean(info.is_fullscreen);
+        const shouldHidePrivate = s.privateHideEnabled && kind === "private";
         const prevGaming = prevKind === "gaming" || prevWasYtFs;
         const nextGamingLike = kind === "gaming" || isYtFullscreen;
         const nextHidesTaskbar =
-          kind === "private" ||
+          shouldHidePrivate ||
           isYtFullscreen ||
           (kind === "gaming" && s.gamingBehavior === "peek");
 
@@ -510,7 +514,7 @@ export default function App() {
         ) {
           void tb.show();
         }
-        if (prevKind === "private" && kind !== "private") {
+        if (prevKind === "private" && !shouldHidePrivate) {
           if (!nextHidesTaskbar && tb?.getReason() === "private") {
             void tb.show();
           }
@@ -523,7 +527,7 @@ export default function App() {
         prevActivityKindRef.current = kind;
         prevWasYtFs = isYtFullscreen;
 
-        if (kind === "private") {
+        if (shouldHidePrivate) {
           const savedPos = et?.cancelAndGetReturnPos() ?? null;
           void tb?.hide("private", {
             force: prevGaming,
@@ -538,7 +542,7 @@ export default function App() {
             returnPosOverride: savedPos,
           });
         } else if (kind === "coding") {
-          if (s.positionLocked || !et) {
+          if (!s.codingEdgeTuckEnabled || s.positionLocked || !et) {
             motionController.wakeUp();
             motionController.triggerStarEyes(2.0);
             vfxRef.current?.spawnSparkle(1);
@@ -598,6 +602,9 @@ export default function App() {
     settings.idleThresholdSec,
     settings.privateKeywords,
     settings.windowDebugLog,
+    settings.privateHideEnabled,
+    settings.codingEdgeTuckEnabled,
+    settings.youtubeFullscreenHideEnabled,
   ]);
 
   useEffect(() => {
@@ -737,6 +744,7 @@ export default function App() {
     let unlistenTray: (() => void) | null = null;
     let unlistenSettings: (() => void) | null = null;
     let unlistenAudio: (() => void) | null = null;
+    let unlistenPreview: (() => void) | null = null;
 
     (async () => {
       if (!("Live2DCubismCore" in window)) {
@@ -880,6 +888,7 @@ export default function App() {
           vfx?.pulseAnger();
         },
         canTaskbarHide: () =>
+          settingsRef.current.taskbarHideIdleEnabled &&
           !settingsRef.current.positionLocked &&
           (edgeTuckRef.current?.getState() ?? "idle") === "idle" &&
           (taskbarHideRef.current?.getState() ?? "idle") === "idle" &&
@@ -888,6 +897,7 @@ export default function App() {
         onIdleVfx: (ev) => {
           if (ev.type === "taskbarHide") {
             if (
+              settingsRef.current.taskbarHideIdleEnabled &&
               !settingsRef.current.positionLocked &&
               (edgeTuckRef.current?.getState() ?? "idle") === "idle" &&
               (taskbarHideRef.current?.getState() ?? "idle") === "idle" &&
@@ -1179,8 +1189,13 @@ export default function App() {
               poutHidePokesRef.current = 0;
               return false;
             }
-            if (settingsRef.current.positionLocked || !tb) return false;
-
+            if (
+              !settingsRef.current.taskbarHideAngryEnabled ||
+              settingsRef.current.positionLocked ||
+              !tb
+            ) {
+              return false;
+            }
             poutHidePokesRef.current += 1;
             if (poutHidePokesRef.current < POUT_POKES_TO_HIDE) return false;
 
@@ -1234,6 +1249,13 @@ export default function App() {
           angryMaxHideMs: 15000,
           angrySootheMs: 1500,
           idleHideDurationMs: [15000, 15000],
+          getAngryMaxHideMs: () =>
+            Math.max(5, Math.min(30, settingsRef.current.taskbarHideDurationSec)) * 1000,
+          getIdleHideDurationMs: () => {
+            const ms =
+              Math.max(5, Math.min(30, settingsRef.current.taskbarHideDurationSec)) * 1000;
+            return [ms, ms];
+          },
           onStateChange: (tbState, tbReason) => {
             if (tbReason === "private") {
               haloTaskbarOpacity = 0;
@@ -1347,9 +1369,58 @@ export default function App() {
       disabledIdleByGamingRef.current = false;
       controllerRef.current?.setIdleEnabled(next.idleMotionEnabled);
       controllerRef.current?.setMusicEnabled(next.musicDanceEnabled);
+      const curTbReason = taskbarHideRef.current?.getReason() ?? "none";
+      if (
+        (curTbReason === "angry" && !next.taskbarHideAngryEnabled) ||
+        (curTbReason === "idle" && !next.taskbarHideIdleEnabled)
+      ) {
+        void taskbarHideRef.current?.show();
+      }
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenSettings = fn;
+    });
+
+    void listen<{ action: string }>("stheno://preview-action", (event) => {
+      if (settingsRef.current.positionLocked) return;
+      const tb = taskbarHideRef.current;
+      const et = edgeTuckRef.current;
+      const action = event.payload?.action;
+
+      if (
+        action === "taskbar_angry" ||
+        action === "taskbar_idle" ||
+        action === "taskbar_private"
+      ) {
+        if (!tb) return;
+        const targetReason =
+          action === "taskbar_angry"
+            ? "angry"
+            : action === "taskbar_idle"
+              ? "idle"
+              : "private";
+        if (tb.getState() === "hidden" && tb.getReason() === targetReason) {
+          void tb.show();
+        } else {
+          const savedPos = et?.cancelAndGetReturnPos() ?? null;
+          void tb.hide(targetReason, { force: true, returnPosOverride: savedPos });
+        }
+      } else if (action === "edge_tuck") {
+        if (!et) return;
+        if (et.getState() !== "idle") {
+          void et.show();
+        } else if (tb && tb.getState() !== "idle") {
+          void tb.show();
+        } else {
+          void et.tuck();
+          window.setTimeout(() => {
+            if (et.getState() === "tucked") et.peekNow(2600);
+          }, 900);
+        }
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenPreview = fn;
     });
 
     return () => {
@@ -1384,6 +1455,7 @@ export default function App() {
       unlistenTray?.();
       unlistenSettings?.();
       unlistenAudio?.();
+      unlistenPreview?.();
       dragHandleRef.current?.dispose();
       dragHandleRef.current = null;
       runaway?.destroy();

@@ -22,6 +22,10 @@ export interface TaskbarHideOptions {
     angrySootheMs?: number;
     /** Thời lượng trốn trong trạng thái idle (ms) */
     idleHideDurationMs?: [number, number];
+    /** Đọc động thời lượng trốn khi dỗi (ms) theo Settings */
+    getAngryMaxHideMs?: () => number;
+    /** Đọc động thời lượng trốn khi idle (ms) theo Settings */
+    getIdleHideDurationMs?: () => [number, number];
     /** Thời gian giữ ngoi tối đa thêm nếu user đậu chuột trên đầu lúc hết giờ idle (ms) */
     idleHoverGraceMs?: number;
     /** Độ trễ trước khi tụt xuống lại sau khi rời chuột ở chế độ idle (ms) */
@@ -83,6 +87,8 @@ export function createTaskbarHideController({
     angryMaxHideMs = 15000,
     angrySootheMs = 1500,
     idleHideDurationMs = [15000, 15000],
+    getAngryMaxHideMs,
+    getIdleHideDurationMs,
     idleHoverGraceMs = 4500,
     idleLeaveDelayMs = 380,
     privatePeekIntervalMs = [9000, 16000],
@@ -97,6 +103,8 @@ export function createTaskbarHideController({
     onPrivatePeek,
 }: TaskbarHideOptions): TaskbarHideHandle {
     let disposed = false;
+    const resolveAngryMaxMs = () => getAngryMaxHideMs?.() ?? angryMaxHideMs;
+    const resolveIdleHideRange = () => getIdleHideDurationMs?.() ?? idleHideDurationMs;
     let state: TaskbarHideState = "idle";
     let reason: TaskbarHideReason = "none";
     let runId = 0;
@@ -238,6 +246,7 @@ export function createTaskbarHideController({
     };
 
     const startTimersForReason = (r: TaskbarHideReason) => {
+        angryRemainingMs = resolveAngryMaxMs();
         if (r === "angry") {
             angryRemainingMs = angryMaxHideMs;
             startAngryAutoReturnTimer();
@@ -369,7 +378,8 @@ export function createTaskbarHideController({
     };
 
     const startIdleAutoReturnTimer = () => {
-        const holdMs = randRange(idleHideDurationMs[0], idleHideDurationMs[1]);
+        const idleRange = resolveIdleHideRange();
+        const holdMs = randRange(idleRange[0], idleRange[1]);
         idleBaseExpired = false;
         idleMaxReturnAt = performance.now() + holdMs + idleHoverGraceMs;
         autoReturnTimer = window.setTimeout(() => {
@@ -441,7 +451,7 @@ export function createTaskbarHideController({
             }
             if (nextReason === "angry") {
                 if (!controller.isPouting()) {
-                    controller.triggerPout(angryMaxHideMs / 1000, 1);
+                    controller.triggerPout(resolveAngryMaxMs() / 1000, 1);
                 }
                 controller.setPoutHold(true);
             }

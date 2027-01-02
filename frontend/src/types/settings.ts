@@ -71,6 +71,9 @@ export interface SthenoSettings {
     dizzyEnabled: boolean;
     vfxEnabled: boolean;
     musicDanceEnabled: boolean;
+    taskbarHideAngryEnabled: boolean;
+    taskbarHideIdleEnabled: boolean;
+    taskbarHideDurationSec: number;
 
     // Tab: Hiệu ứng — Entrance
     entranceEnabled: boolean;
@@ -92,6 +95,9 @@ export interface SthenoSettings {
     // Tab: Hiệu ứng — Window Tracking
     windowTrackingEnabled: boolean;
     browserSiteTracking: boolean;
+    privateHideEnabled: boolean;
+    codingEdgeTuckEnabled: boolean;
+    youtubeFullscreenHideEnabled: boolean;
     gamingBehavior: GamingWindowBehavior;
     windowDwellMs: number;
     windowCooldownMs: number;
@@ -138,6 +144,9 @@ export const DEFAULT_SETTINGS: SthenoSettings = {
     dizzyEnabled: true,
     vfxEnabled: true,
     musicDanceEnabled: false,
+    taskbarHideAngryEnabled: true,
+    taskbarHideIdleEnabled: true,
+    taskbarHideDurationSec: 15,
 
     // Hiệu ứng xuất hiện
     entranceEnabled: true,
@@ -159,6 +168,9 @@ export const DEFAULT_SETTINGS: SthenoSettings = {
     // Theo dõi cửa sổ
     windowTrackingEnabled: true,
     browserSiteTracking: true,
+    privateHideEnabled: true,
+    codingEdgeTuckEnabled: true,
+    youtubeFullscreenHideEnabled: true,
     gamingBehavior: "disable_idle",
     windowDwellMs: 6000,
     windowCooldownMs: 45000,

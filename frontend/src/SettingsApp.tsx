@@ -385,6 +385,15 @@ export default function SettingsApp() {
     };
 
     const handleRevert = () => setDraft(saved);
+    const triggerPreview = async (
+        action: "taskbar_angry" | "taskbar_idle" | "taskbar_private" | "edge_tuck"
+    ) => {
+        try {
+            await emit("stheno://preview-action", { action });
+        } catch {
+            // Đang mở thử ngoài môi trường Tauri
+        }
+    };
 
     const handleTestOllama = async () => {
         setConnState("checking");
@@ -1144,6 +1153,87 @@ export default function SettingsApp() {
                                             onChange={(v) => update("musicDanceEnabled", v)}
                                         />
                                     </div>
+                                    <div className="st-row" style={dimStyle(draft.pokeEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Trốn taskbar khi dỗi</div>
+                                            <div className="st-row-desc">
+                                                Tụt xuống taskbar và nháy 💢 khi chọc liên tục lúc đang dỗi (cần tắt Khóa vị trí).
+                                            </div>
+                                        </div>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <button
+                                                type="button"
+                                                className="st-btn"
+                                                disabled={draft.positionLocked}
+                                                onClick={() => void triggerPreview("taskbar_angry")}
+                                            >
+                                                Thử
+                                            </button>
+                                            <Toggle
+                                                checked={draft.taskbarHideAngryEnabled}
+                                                disabled={!draft.pokeEnabled}
+                                                onChange={(v) => update("taskbarHideAngryEnabled", v)}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.idleMotionEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Tự lặn taskbar khi rảnh (idle)</div>
+                                            <div className="st-row-desc">
+                                                Ngẫu nhiên lặn xuống taskbar, rê chuột vào tai để Stheno ngoi lên kèm ? / ...
+                                            </div>
+                                        </div>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <button
+                                                type="button"
+                                                className="st-btn"
+                                                disabled={draft.positionLocked}
+                                                onClick={() => void triggerPreview("taskbar_idle")}
+                                            >
+                                                Thử
+                                            </button>
+                                            <Toggle
+                                                checked={draft.taskbarHideIdleEnabled}
+                                                disabled={!draft.idleMotionEnabled}
+                                                onChange={(v) => update("taskbarHideIdleEnabled", v)}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div
+                                        className="st-row"
+                                        style={dimStyle(
+                                            draft.taskbarHideAngryEnabled || draft.taskbarHideIdleEnabled
+                                        )}
+                                    >
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Thời gian núp dưới taskbar</div>
+                                            <div className="st-row-desc">
+                                                Đồng bộ thời lượng tự trồi lên cho cả trạng thái dỗi và rảnh.
+                                            </div>
+                                        </div>
+                                        <div className="st-range-wrap">
+                                            <input
+                                                className="st-range"
+                                                type="range"
+                                                min={8}
+                                                max={30}
+                                                step={1}
+                                                disabled={
+                                                    !draft.taskbarHideAngryEnabled &&
+                                                    !draft.taskbarHideIdleEnabled
+                                                }
+                                                value={draft.taskbarHideDurationSec}
+                                                onChange={(e) =>
+                                                    update("taskbarHideDurationSec", Number(e.target.value))
+                                                }
+                                            />
+                                            <span className="st-range-val">
+                                                {draft.taskbarHideDurationSec}s
+                                            </span>
+                                        </div>
+                                    </div>
                                 </div>
                             </>
                         )}
@@ -1384,6 +1474,74 @@ export default function SettingsApp() {
                                             <option value="minimize">Tạm ẩn overlay</option>
                                             <option value="keep">Giữ nguyên bình thường</option>
                                         </select>
+                                    </div>
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Tự trốn khi mở tab riêng tư</div>
+                                            <div className="st-row-desc">
+                                                Lặn nhanh dưới taskbar, tắt halo và thỉnh thoảng ngoi lên khi khớp từ khóa riêng tư.
+                                            </div>
+                                        </div>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <button
+                                                type="button"
+                                                className="st-btn"
+                                                disabled={draft.positionLocked}
+                                                onClick={() => void triggerPreview("taskbar_private")}
+                                            >
+                                                Thử
+                                            </button>
+                                            <Toggle
+                                                checked={draft.privateHideEnabled}
+                                                disabled={!draft.windowTrackingEnabled}
+                                                onChange={(v) => update("privateHideEnabled", v)}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Nép mép màn hình khi code</div>
+                                            <div className="st-row-desc">
+                                                Trượt sát mép gần nhất khi dùng VS Code / IntelliJ / Terminal và thỉnh thoảng ngó vào cười lệch.
+                                            </div>
+                                        </div>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <button
+                                                type="button"
+                                                className="st-btn"
+                                                disabled={draft.positionLocked}
+                                                onClick={() => void triggerPreview("edge_tuck")}
+                                            >
+                                                Thử
+                                            </button>
+                                            <Toggle
+                                                checked={draft.codingEdgeTuckEnabled}
+                                                disabled={!draft.windowTrackingEnabled}
+                                                onChange={(v) => update("codingEdgeTuckEnabled", v)}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div
+                                        className="st-row"
+                                        style={dimStyle(
+                                            draft.windowTrackingEnabled && draft.browserSiteTracking
+                                        )}
+                                    >
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Tự trốn khi xem YouTube toàn màn hình</div>
+                                            <div className="st-row-desc">
+                                                Núp dưới taskbar giống chế độ game khi bấm F hoặc F11 trên YouTube.
+                                            </div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.youtubeFullscreenHideEnabled}
+                                            disabled={
+                                                !draft.windowTrackingEnabled || !draft.browserSiteTracking
+                                            }
+                                            onChange={(v) => update("youtubeFullscreenHideEnabled", v)}
+                                        />
                                     </div>
 
                                     <div className="st-row" style={dimStyle(draft.windowTrackingEnabled)}>
