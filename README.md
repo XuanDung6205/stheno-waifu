@@ -43,5 +43,5 @@ npm run tauri dev
 
 #####
 terminal 1 khởi động llama server: python -m src.interface.llama_cpp
-terminal 2 trong .venv313 backend chạy backend: python -m src.main
-terminal 3 trong frontend: npm run tauri dev 
+terminal 2 trong .venv313 backend chạy backend: .venv313\Scripts\Activate.ps1; python -m src.main
+terminal 3 trong frontend: cd frontend; npm run tauri dev 

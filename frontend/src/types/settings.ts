@@ -12,7 +12,7 @@ export type EntranceSettingMode =
 
 export type VisualizerSettingMode = "bars" | "halo";
 
-export type GamingWindowBehavior = "disable_idle" | "minimize" | "keep";
+export type GamingWindowBehavior = "disable_idle" | "minimize" | "keep" | "peek";
 
 export type MemorySubject = "user" | "stheno" | "other" | "unknown";
 export type MemoryCategory =
@@ -64,6 +64,9 @@ export interface SthenoSettings {
     maxFps: number;
     headpatEnabled: boolean;
     pokeEnabled: boolean;
+    chinGrabEnabled: boolean;
+    earPokeEnabled: boolean;
+    ttsMicPoseEnabled: boolean;
     runawayEnabled: boolean;
     dizzyEnabled: boolean;
     vfxEnabled: boolean;
@@ -128,6 +131,9 @@ export const DEFAULT_SETTINGS: SthenoSettings = {
     maxFps: 60,
     headpatEnabled: true,
     pokeEnabled: true,
+    chinGrabEnabled: true,
+    earPokeEnabled: true,
+    ttsMicPoseEnabled: true,
     runawayEnabled: true,
     dizzyEnabled: true,
     vfxEnabled: true,

@@ -24,8 +24,17 @@ interface HeadpatDetectorOptions {
     /** Bật true để hiện khung đỏ đứt nét + thông số u / v / zoom / alpha */
     debug?: boolean;
     onPatStart?: () => void;
+    /** Gọi mỗi lần bắt đầu xoa đầu (không bị chặn bởi replyCooldownMs) */
+    onPatActive?: () => void;
     onPatEnd?: () => void;
     isEnabled?: () => boolean;
+    /** Vùng kích hoạt hover (có thể rộng hơn headZone để bao 2 tai khi trốn) */
+    hoverZone?: ModelUVZone;
+    /** Biên UV nới thêm khi đang hover để tránh rung lên tụt xuống ở mép */
+    hoverExitPadding?: number;
+    /** Bật/tắt hover (độc lập với headpatEnabled) */
+    isHoverEnabled?: () => boolean;
+    onHeadHoverChange?: (hovering: boolean, side: -1 | 1) => void;
 }
 
 const DEFAULT_HEAD_ZONE: ModelUVZone = {
@@ -87,8 +96,13 @@ export async function attachHeadpatDetector({
     replyCooldownMs = 7000,
     debug = false,
     onPatStart,
+    onPatActive,
     onPatEnd,
     isEnabled = () => true,
+    hoverZone,
+    hoverExitPadding = 0.045,
+    isHoverEnabled = () => false,
+    onHeadHoverChange,
 }: HeadpatDetectorOptions): Promise<() => void> {
     const gl =
         (canvas.getContext("webgl2") as WebGL2RenderingContext | null) ??
@@ -151,6 +165,13 @@ export async function attachHeadpatDetector({
 
     let disposed = false;
     let patting = false;
+    let hovering = false;
+    const hoverBaseZone = hoverZone ?? headZone;
+    const setHovering = (next: boolean, side: -1 | 1 = 1) => {
+        if (next === hovering) return;
+        hovering = next;
+        onHeadHoverChange?.(next, side);
+    };
 
     let lastX: number | null = null;
     let lastMoveAt: number | null = null;
@@ -208,12 +229,9 @@ export async function attachHeadpatDetector({
 
     const unlisten = await listen<CursorPayload>("cursor-global", (event) => {
         if (disposed) return;
-        if (!isEnabled()) {
-            stopPatting();
-            return;
-        }
         if (isDesktopDragging() || controller.isChinGrabbing()) {
             if (patting) stopPatting();
+            setHovering(false);
             return;
         }
 
@@ -222,10 +240,20 @@ export async function attachHeadpatDetector({
 
         const now = performance.now();
         const zoom = Math.max(0.4, controller.getZoom().current || 1);
-        // const maxPatSpeedPxS = MAX_PAT_SPEED_PX_S * zoom;
         const minDirRunPx = MIN_DIR_RUN_PX * zoom;
 
         const uv = inside ? controller.screenToModelUV(x, y) : null;
+        const inBubble = inside && isInsideVisibleBubble(x, y);
+
+        const pad = hovering ? hoverExitPadding : 0;
+        const inHoverRect =
+            inside &&
+            uv !== null &&
+            uv.u >= hoverBaseZone.uMin - pad &&
+            uv.u <= hoverBaseZone.uMax + pad &&
+            uv.v >= hoverBaseZone.vMin - pad &&
+            uv.v <= hoverBaseZone.vMax + pad;
+
         const inHeadRect =
             inside &&
             uv !== null &&
@@ -234,15 +262,31 @@ export async function attachHeadpatDetector({
             uv.v >= headZone.vMin &&
             uv.v <= headZone.vMax;
 
-        const inBubble = inside && isInsideVisibleBubble(x, y);
+        const hoverEnabledNow = Boolean(onHeadHoverChange && isHoverEnabled());
         const hasValidGl = Boolean(gl && !gl.isContextLost());
         const needAlpha = useAlphaCheck || debug;
         const alpha =
-            needAlpha && hasValidGl && gl && (inHeadRect || (debug && inside))
+            needAlpha &&
+                hasValidGl &&
+                gl &&
+                (inHeadRect || (hoverEnabledNow && inHoverRect) || (debug && inside))
                 ? readCanvasAlpha(canvas, gl, x, y, pixel)
                 : 0;
 
         const alphaOk = !useAlphaCheck || (hasValidGl && alpha >= alphaThreshold);
+
+        if (hoverEnabledNow) {
+            const hoverHit = inHoverRect && !inBubble && (hovering || alphaOk);
+            const hoverSide: -1 | 1 = uv && uv.u < 0.5 ? -1 : 1;
+            setHovering(hoverHit, hoverSide);
+        } else if (hovering) {
+            setHovering(false);
+        }
+
+        if (!isEnabled()) {
+            stopPatting();
+            return;
+        }
         const blockedByBubble = inBubble && !patting;
         const touchesMesh = inHeadRect && !blockedByBubble && alphaOk;
 
@@ -355,6 +399,7 @@ export async function attachHeadpatDetector({
         if (!patting && strokeTimes.length >= 2) {
             patting = true;
             console.info("[Stheno] Headpat: ON");
+            onPatActive?.();
             if (now - lastReplyAt >= replyCooldownMs) {
                 lastReplyAt = now;
                 onPatStart?.();
@@ -371,6 +416,7 @@ export async function attachHeadpatDetector({
         disposed = true;
         clearStopTimer();
         clearLeaveTimer();
+        setHovering(false);
         debugEl?.remove();
         unlisten();
         controller.setHeadpat(false, 0);

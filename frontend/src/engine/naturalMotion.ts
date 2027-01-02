@@ -33,8 +33,10 @@ export interface ModelUVZone {
     vMin: number;
     vMax: number;
 }
-
+export type TaskbarMode = "none" | "hidden" | "tucked" | "peek";
 export type ChinGrabMood = "none" | "shy" | "blep" | "star" | "bean" | "pout";
+export type EdgeTuckSide = "none" | "left" | "right";
+export type EdgeTuckMode = "none" | "tucked" | "peek";
 
 export interface Live2DModelLike {
     internalModel?: InternalModelLike;
@@ -63,6 +65,9 @@ export interface NaturalMotionOptions {
     onZoomSparkle?: (side: -1 | 1) => void;
     /** Báo mỗi khi scale/độ lệch đầu thay đổi (tiện đẩy VFX bám đầu khi thu nhỏ) */
     onZoomFrame?: (zoom: number, headDeltaY: number, offsetY: number) => void;
+    onTaskbarSinkFrame?: (sinkY: number, mode: TaskbarMode) => void;
+    onEdgeTuckFrame?: (offsetX: number, side: EdgeTuckSide, mode: EdgeTuckMode) => void;
+    canTaskbarHide?: () => boolean;
 }
 
 export interface NaturalMotionController {
@@ -81,6 +86,8 @@ export interface NaturalMotionController {
     triggerPout: (durationSec?: number, side?: -1 | 1) => void;
     clearPout: () => void;
     isPouting: () => boolean;
+    setPoutHold: (hold: boolean) => void;
+    pulseAngry: () => void;
     triggerIdleAction: (action: IdleActionName, durationSec?: number) => void;
     wakeUp: () => void;
 
@@ -102,6 +109,12 @@ export interface NaturalMotionController {
     setChinGrab: (active: boolean, nx?: number, ny?: number, mood?: ChinGrabMood) => void;
     isChinGrabbing: () => boolean;
     triggerEarSlump: (side: -1 | 1) => void;
+    setTaskbarMode: (mode: TaskbarMode) => void;
+    getTaskbarMode: () => TaskbarMode;
+    setEdgeTuck: (side: EdgeTuckSide, mode: EdgeTuckMode) => void;
+    getEdgeTuck: () => { side: EdgeTuckSide; mode: EdgeTuckMode };
+    triggerSmirk: (durationSec?: number) => void;
+    setTtsMicPoseEnabled: (enabled: boolean) => void;
     setTyping: (active: boolean, targetX?: number, targetY?: number) => void;
     getParameterIds: () => string[];
     destroy: () => void;
@@ -130,6 +143,9 @@ const PAT_MISS_CARET_MOUTH = true;  // true: miệng chữ ^ (biaoqingzui2) | fa
 const THINK_BEAN_DELAY_SEC = 1.5; // chờ LLM quá 1.5s thì bật mắt hạt đậu
 const TAIL_DEFAULT_UP = false; // false: rảnh ở Part16 (hạ) | true: rảnh ở Part17 (dựng)
 const FLINCH_SQUEEZE_SMILE = 0.65; // 0: nhắm phẳng chặt | 0.5..0.8: nhắm nheo cong kiểu > <
+const TASKBAR_V_HIDDEN = 0.015; // chìm hẳn dưới mép taskbar
+const TASKBAR_V_TUCKED = 0.072; // ló nửa trên 2 tai mèo (vẫn click/xoa được)
+const TASKBAR_V_PEEK = 0.152;   // ngoi lên ló tai + chân mày + mắt
 
 // Đổi sang -1 nếu rig riêng của model bị đảo chiều so với chuẩn Live2D
 const HEAD_TURN_SIGN = 1;
@@ -164,6 +180,7 @@ const PARAM_ALIASES = {
     blush: ["lianhong"],
     wideEyes: ["zhengdayanjing"],
     puffyCheeks: ["Param42"],
+    smirk: ["Param41"],
     whiteEyes: ["biaoqing2"],
     tongueOut: ["Param40"],
     mouthSurprise: ["biaoqingzui1"],
@@ -214,6 +231,8 @@ export function attachNaturalMotion(
     const onHeadpatChange = options?.onHeadpatChange;
     const onAngryChange = options?.onAngryChange;
     const onAngryPulse = options?.onAngryPulse;
+    const onTaskbarSinkFrame = options?.onTaskbarSinkFrame;
+    const onEdgeTuckFrame = options?.onEdgeTuckFrame;
     const zoom = createZoomController({
         min: 0.4,
         max: 1.65,
@@ -237,6 +256,7 @@ export function attachNaturalMotion(
             if (ev.type === "zzz") isNappingVfx = ev.active;
             options?.onIdleVfx?.(ev);
         },
+        canTaskbarHide: options?.canTaskbarHide,
     });
 
     // Lưu transform gốc
@@ -267,6 +287,17 @@ export function attachNaturalMotion(
             cachedLocalBox = { x: lb.x, y: lb.y, width: lb.width, height: lb.height };
         }
         return cachedLocalBox;
+    };
+    const modelUVToScreenFn = (u: number, v: number) => {
+        if (!model.toGlobal) return null;
+        const lb = getLocalBox();
+        if (!lb) return null;
+        const pt = model.toGlobal({
+            x: lb.x + u * lb.width,
+            y: lb.y + v * lb.height,
+        });
+        if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
+        return { x: pt.x, y: pt.y };
     };
     const paramMap = new Map<string, ParamBinding>();
     if (core?.getParameterCount && core.getParameterId) {
@@ -437,6 +468,7 @@ export function attachNaturalMotion(
     let hopPos = 0;
     let hopVel = 0;
     let poutTimeLeft = 0;
+    let poutHeld = false;
     let poutSide: -1 | 1 = 1;
     let poutAmount = 0;
     let poutPhase = 0;
@@ -497,6 +529,14 @@ export function attachNaturalMotion(
     let earPhase = 0;
     let pokeExprTimeLeft = 0;
     let pokeExprAmount = 0;
+    let taskbarMode: TaskbarMode = "none";
+    let targetTaskbarSinkY = 0;
+    let curTaskbarSinkY = 0;
+    let lastAppliedSinkY = 0;
+    let lastAppliedExtraY = 0;
+    let taskbarPeekPhase = 0;
+    let taskbarPeekAmount = 0;
+    let peekTwitchStep = 0;
     let starEyeTimeLeft = 0;
     let starEyeAmount = 0;
     let blepTimeLeft = 0;
@@ -534,6 +574,22 @@ export function attachNaturalMotion(
     let tailMode: "auto" | "up" | "down" = "auto";
     let tailUpAmount = TAIL_DEFAULT_UP ? 1 : 0;
     let micArmUpAmount = 0;
+    let lastEmittedSinkY = -1;
+    let lastEmittedTaskbarMode: TaskbarMode | null = null;
+    let edgeSide: EdgeTuckSide = "none";
+    let edgeMode: EdgeTuckMode = "none";
+    let targetEdgeTuckX = 0;
+    let curEdgeTuckX = 0;
+    let lastAppliedEdgeX = 0;
+    let lastAppliedExtraX = 0;
+    let edgePeekAmount = 0;
+    let edgePeekPhase = 0;
+    let smirkTimeLeft = 0;
+    let smirkAmount = 0;
+    let lastEmittedEdgeX = -1;
+    let lastEmittedEdgeKey = "none:none";
+
+    let ttsMicPoseEnabled = true;
     const triggerWakePulse = (strength = 1) => {
         wakeReact = Math.max(wakeReact, clamp(strength, 0.35, 1));
         hopVel = Math.min(hopVel, -115 * strength);
@@ -632,19 +688,32 @@ export function attachNaturalMotion(
         }
 
         model.rotation = baseRotation + theta;
-        model.position.x =
-            baseX +
+        const extraX =
             pivotOffset * Math.sin(theta) +
             patBodyLean * BODY_SHIFT_X_PX * patAmount * zoomScale +
             dizzyShiftX +
             poutShiftX;
-        model.position.y =
-            baseY +
-            zoomOffsetY +
+        lastAppliedExtraX = extraX;
+        lastAppliedEdgeX = curEdgeTuckX;
+        model.position.x = baseX + extraX + curEdgeTuckX;
+
+        const extraY =
             pivotOffset * (1 - Math.cos(theta)) +
             pivotOffset * -squashPos +
             dizzyBobY +
-            (hopPos + curSlumpY + blankSlumpY + musicDropY + patMissSlumpY + flinchSlumpY + chinSlumpY + earSlumpY) * zoomScale;
+            (hopPos +
+                curSlumpY +
+                blankSlumpY +
+                musicDropY +
+                patMissSlumpY +
+                flinchSlumpY +
+                chinSlumpY +
+                earSlumpY) *
+            zoomScale;
+
+        lastAppliedExtraY = extraY;
+        lastAppliedSinkY = curTaskbarSinkY;
+        model.position.y = baseY + zoomOffsetY + extraY + curTaskbarSinkY;
     };
 
     const advanceState = () => {
@@ -687,6 +756,10 @@ export function attachNaturalMotion(
             blankAmount < 0.08 &&
             listenAmount < 0.08 &&
             typingAmount < 0.08 &&
+            taskbarMode === "none" &&
+            edgeMode === "none" &&
+            Math.abs(curEdgeTuckX) < 2 &&
+            curTaskbarSinkY < 2 &&
             patMissAmount < 0.08 &&
             cheekAmount < 0.08 &&
             flinchAmount < 0.08 &&
@@ -760,7 +833,7 @@ export function attachNaturalMotion(
         }
 
         // 5. Dỗi sau khi bị spam-click (xoa đầu giúp nguôi nhanh hơn)
-        if (poutTimeLeft > 0) {
+        if (poutTimeLeft > 0 && !poutHeld) {
             if (headpatActive) lastPatWhilePoutAt = now;
             const sootheBoost = headpatActive ? 2.4 : 1.0;
             poutTimeLeft = Math.max(0, poutTimeLeft - dt * sootheBoost);
@@ -1166,7 +1239,8 @@ export function attachNaturalMotion(
         const tailUpRate = tailUpTarget ? 12.0 : 8.5;
         tailUpAmount = damp(tailUpAmount, tailUpTarget, tailUpRate, dt);
         // Chỉ cầm mic (Part8) khi AI đang phản hồi bằng TTS thật; câu thoại tĩnh (testSpeaking) giữ tay thường
-        const micArmTarget = externalMouth !== null && dizzyNorm < 0.25 ? 1 : 0;
+        const micArmTarget =
+            ttsMicPoseEnabled && externalMouth !== null && dizzyNorm < 0.25 ? 1 : 0;
         const micArmRate = micArmTarget ? 16.0 : 12.0;
         micArmUpAmount = damp(micArmUpAmount, micArmTarget, micArmRate, dt);
 
@@ -1384,6 +1458,28 @@ export function attachNaturalMotion(
         const earAngleZ = HEAD_TILT_SIGN * (-earSide * 9 + earTwitch * 4) * earW;
         const earBodyY = -10 * earW;
         const earBodyZ = -earSide * 3.5 * earW;
+        const peekW = clamp(taskbarPeekAmount, 0, 1) * statePriority;
+        const peekLookDir =
+            taskbarPeekPhase < 0.4
+                ? 0
+                : taskbarPeekPhase < 1.35
+                    ? -1
+                    : taskbarPeekPhase < 2.4
+                        ? 1
+                        : 0;
+        const peekEarPulse =
+            (Math.exp(-Math.pow((taskbarPeekPhase - 0.62) / 0.16, 2)) +
+                Math.exp(-Math.pow((taskbarPeekPhase - 1.82) / 0.16, 2))) *
+            Math.sin(taskbarPeekPhase * 24);
+        const peekAngleX = HEAD_TURN_SIGN * (peekLookDir * 15) * peekW;
+        const peekAngleY = (4 + peekEarPulse * 8.5) * peekW;
+        const peekAngleZ =
+            HEAD_TILT_SIGN * (peekLookDir * 5 + peekEarPulse * 5.5) * peekW;
+        const edgeInwardDir: -1 | 1 = edgeSide === "right" ? -1 : 1;
+        const edgeW = clamp(edgePeekAmount, 0, 1) * statePriority;
+        const edgeAngleX = HEAD_TURN_SIGN * (edgeInwardDir * 16) * edgeW;
+        const edgeAngleY = (2.5 + Math.sin(edgePeekPhase * 1.4) * 1.2) * edgeW;
+        const edgeAngleZ = HEAD_TILT_SIGN * (edgeInwardDir * 11.5) * edgeW;
         const targetAngleX =
             idleAngleX * (pointerActive ? 0.45 : 1) * gazeWeight +
             lookX * 28 +
@@ -1401,6 +1497,8 @@ export function attachNaturalMotion(
             flinchAngleX +
             chinAngleX +
             earAngleX +
+            peekAngleX +
+            edgeAngleX +
             curIdlePose.angleX;
         const targetAngleY =
             idleAngleY * (pointerActive ? 0.45 : 1) * gazeWeight +
@@ -1420,6 +1518,8 @@ export function attachNaturalMotion(
             flinchAngleY +
             chinAngleY +
             earAngleY +
+            peekAngleY +
+            edgeAngleY +
             curIdlePose.angleY;
         const targetAngleZ =
             idleAngleZ * gazeWeight +
@@ -1440,7 +1540,9 @@ export function attachNaturalMotion(
             cheekAngleZ +
             flinchAngleZ +
             chinAngleZ +
+            peekAngleZ +
             earAngleZ +
+            edgeAngleZ +
             curIdlePose.angleZ;
 
         const bodyIdleScale = 1 - blankW * 0.88;
@@ -1530,8 +1632,20 @@ export function attachNaturalMotion(
         const eyeWithPoutY = lerp(eyeWithBeanY, 0.14, poutNorm * 0.7);
         const spinX = Math.cos(dizzyPhase * 11.5) * 0.92;
         const spinY = Math.sin(dizzyPhase * 11.5) * 0.92;
-        const targetEyeX = lerp(eyeWithPoutX, spinX, dizzyNorm);
-        const targetEyeY = lerp(eyeWithPoutY, spinY, dizzyNorm);
+        const peekEyeX = peekLookDir * 0.72;
+        const peekEyeY = peekLookDir === 0 ? 0.22 : 0.08;
+        const edgeEyeX = edgeInwardDir * 0.72;
+        const edgeEyeY = 0.08;
+        const targetEyeX = lerp(
+            lerp(lerp(eyeWithPoutX, peekEyeX, peekW * 0.85), edgeEyeX, edgeW * 0.88),
+            spinX,
+            dizzyNorm
+        );
+        const targetEyeY = lerp(
+            lerp(lerp(eyeWithPoutY, peekEyeY, peekW * 0.85), edgeEyeY, edgeW * 0.88),
+            spinY,
+            dizzyNorm
+        );
 
         const activeEnergy = Math.max(
             chinW * 0.95,
@@ -1645,6 +1759,116 @@ export function attachNaturalMotion(
                     break;
             }
         }
+
+        if (taskbarMode !== "none") {
+            const targetV =
+                taskbarMode === "hidden"
+                    ? TASKBAR_V_HIDDEN
+                    : taskbarMode === "tucked"
+                        ? TASKBAR_V_TUCKED
+                        : TASKBAR_V_PEEK;
+            const pt = modelUVToScreenFn(0.5, targetV);
+            if (pt) {
+                const neutralY = pt.y - lastAppliedSinkY - lastAppliedExtraY;
+                targetTaskbarSinkY = Math.max(0, window.innerHeight - neutralY);
+            }
+        } else {
+            targetTaskbarSinkY = 0;
+        }
+        const sinkRate =
+            taskbarMode === "none"
+                ? 10.5
+                : taskbarMode === "peek"
+                    ? 9.2
+                    : 7.5;
+        curTaskbarSinkY = damp(curTaskbarSinkY, targetTaskbarSinkY, sinkRate, dt);
+        if (taskbarMode === "none" && curTaskbarSinkY < 0.35) {
+            curTaskbarSinkY = 0;
+        }
+
+        const sinkChanged =
+            Math.abs(curTaskbarSinkY - lastEmittedSinkY) > 0.25 ||
+            (curTaskbarSinkY === 0 && lastEmittedSinkY !== 0);
+        if (sinkChanged || taskbarMode !== lastEmittedTaskbarMode) {
+            lastEmittedSinkY = curTaskbarSinkY;
+            lastEmittedTaskbarMode = taskbarMode;
+            onTaskbarSinkFrame?.(curTaskbarSinkY, taskbarMode);
+        }
+
+        const peekActive =
+            taskbarMode === "peek" &&
+            !headpatActive &&
+            earAmount < 0.1 &&
+            dizzyNorm < 0.1 &&
+            poutNorm < 0.1;
+        taskbarPeekAmount = damp(taskbarPeekAmount, peekActive ? 1 : 0, peekActive ? 8.5 : 10.0, dt);
+        if (taskbarMode === "peek") {
+            taskbarPeekPhase += dt;
+            if (taskbarPeekPhase >= 0.55 && peekTwitchStep === 0) {
+                peekTwitchStep = 1;
+                pendingDoubleBlink = true;
+                blinkPhase = "closing";
+            } else if (taskbarPeekPhase >= 1.75 && peekTwitchStep === 1) {
+                peekTwitchStep = 2;
+                pendingDoubleBlink = true;
+                blinkPhase = "closing";
+            }
+        }
+        if (edgeSide !== "none" && edgeMode !== "none") {
+            const targetU =
+                edgeSide === "right"
+                    ? edgeMode === "peek"
+                        ? 0.61
+                        : 0.45
+                    : edgeMode === "peek"
+                        ? 0.39
+                        : 0.55;
+            const pt = modelUVToScreenFn(targetU, 0.25);
+            if (pt) {
+                const neutralX = pt.x - lastAppliedEdgeX - lastAppliedExtraX;
+                targetEdgeTuckX =
+                    edgeSide === "right"
+                        ? Math.max(0, window.innerWidth - neutralX)
+                        : Math.min(0, -neutralX);
+            }
+        } else {
+            targetEdgeTuckX = 0;
+        }
+        const edgeRate = edgeMode === "none" ? 9.0 : edgeMode === "peek" ? 7.5 : 6.0;
+        curEdgeTuckX = damp(curEdgeTuckX, targetEdgeTuckX, edgeRate, dt);
+        if (edgeMode === "none" && Math.abs(curEdgeTuckX) < 0.35) {
+            curEdgeTuckX = 0;
+        }
+        const edgeKey = `${edgeSide}:${edgeMode}`;
+        const edgeChanged =
+            Math.abs(curEdgeTuckX - lastEmittedEdgeX) > 0.25 ||
+            (curEdgeTuckX === 0 && lastEmittedEdgeX !== 0);
+        if (edgeChanged || edgeKey !== lastEmittedEdgeKey) {
+            lastEmittedEdgeX = curEdgeTuckX;
+            lastEmittedEdgeKey = edgeKey;
+            onEdgeTuckFrame?.(curEdgeTuckX, edgeSide, edgeMode);
+        }
+
+        const edgePeekActive =
+            edgeSide !== "none" &&
+            edgeMode === "peek" &&
+            !headpatActive &&
+            dizzyNorm < 0.1 &&
+            poutNorm < 0.1;
+        edgePeekAmount = damp(
+            edgePeekAmount,
+            edgePeekActive ? 1 : 0,
+            edgePeekActive ? 7.0 : 8.5,
+            dt
+        );
+        if (edgeMode === "peek") edgePeekPhase += dt;
+
+        if (smirkTimeLeft > 0) {
+            smirkTimeLeft = Math.max(0, smirkTimeLeft - dt);
+        }
+        const smirkTarget =
+            smirkTimeLeft > 0 && dizzyNorm < 0.2 && poutNorm < 0.2 ? 1 : 0;
+        smirkAmount = damp(smirkAmount, smirkTarget, smirkTarget ? 10.0 : 5.5, dt);
 
         const zoomScale = zoom.step(dt);
         if (hasTransform && Math.abs(zoomScale - lastReportedZoom) > 0.0005) {
@@ -2024,6 +2248,15 @@ export function attachNaturalMotion(
         writeRange01("heartEyes", heartEyeW);
         writeRange01("shadow", shadowW);
         writeRange01("tongueOut", blepW);
+        const smirkW = hasRealSpeech
+            ? 0
+            : clamp(
+                smirkAmount * (1 - dizzyNorm) * (1 - poutNorm) * (1 - surpriseW) * (1 - caretW),
+                0,
+                1
+            );
+        // Nếu Console log [Stheno] Mapped ghi smirk: Param41 [..., -1..1] với -1 là tắt, đổi sang writeRange01
+        writeNormalized01("smirk", smirkW);
         writeRange01("mouthSurprise", surpriseW);
         writeRange01("mouthCaret", caretW);
         writeMouthPartOpacity(1 - clamp(Math.max(surpriseW, caretW), 0, 1));
@@ -2087,7 +2320,7 @@ export function attachNaturalMotion(
     const triggerPout = (durationSec = 3.8, side: -1 | 1 = 1) => {
         idleDirector.notifyInteraction();
         poutSide = side;
-        poutTimeLeft = Math.max(poutTimeLeft, clamp(durationSec, 0.8, 8));
+        poutTimeLeft = Math.max(poutTimeLeft, clamp(durationSec, 0.8, 20));
         pendingReconcileBlep = false;
         if (angryActiveReported) {
             onAngryPulse?.();
@@ -2119,15 +2352,7 @@ export function attachNaturalMotion(
             };
         },
         modelUVToScreen(u: number, v: number) {
-            if (!model.toGlobal) return null;
-            const lb = getLocalBox();
-            if (!lb) return null;
-            const pt = model.toGlobal({
-                x: lb.x + u * lb.width,
-                y: lb.y + v * lb.height,
-            });
-            if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
-            return { x: pt.x, y: pt.y };
+            return modelUVToScreenFn(u, v);
         },
         setIdleEnabled(enabled: boolean) {
             idleEnabled = enabled;
@@ -2241,6 +2466,7 @@ export function attachNaturalMotion(
         },
         triggerPout,
         clearPout() {
+            poutHeld = false;
             poutTimeLeft = 0;
             pendingReconcileBlep = false;
             poutAmount = 0;
@@ -2253,6 +2479,15 @@ export function attachNaturalMotion(
         isPouting() {
             return angryActiveReported || poutTimeLeft > 0;
         },
+        setPoutHold(hold: boolean) {
+            poutHeld = hold;
+        },
+        pulseAngry() {
+            if (angryActiveReported) {
+                onAngryPulse?.();
+            }
+        },
+
         triggerIdleAction(action: IdleActionName, durationSec?: number) {
             earTimeLeft = 0; earAmount = 0;
             chinGrabActive = false; chinTargetX = 0; chinTargetY = 0; chinX = 0; chinY = 0; chinAmount = 0; chinMood = "none"; chinBlepAmount = 0; chinStarAmount = 0; chinBeanAmount = 0; chinPoutAmount = 0;
@@ -2260,6 +2495,7 @@ export function attachNaturalMotion(
             patMissTimeLeft = 0;
             patMissAmount = 0;
             dizzyTimeLeft = 0;
+            poutHeld = false;
             poutTimeLeft = 0;
             pokeReact = 0;
             wakeReact = 0;
@@ -2409,6 +2645,37 @@ export function attachNaturalMotion(
             earTimeLeft = 1.25;
             blushAmount = Math.max(blushAmount, 0.9);
         },
+        setTtsMicPoseEnabled(enabled: boolean) {
+            ttsMicPoseEnabled = enabled;
+        },
+        setTaskbarMode(mode: TaskbarMode) {
+            if (mode === taskbarMode) return;
+            taskbarMode = mode;
+            if (mode === "peek") {
+                taskbarPeekPhase = 0;
+                peekTwitchStep = 0;
+            } else if (mode !== "none") {
+                idleDirector.cancel();
+            }
+        },
+        getTaskbarMode() {
+            return taskbarMode;
+        },
+        setEdgeTuck(side: EdgeTuckSide, mode: EdgeTuckMode) {
+            edgeSide = mode === "none" ? "none" : side;
+            edgeMode = side === "none" ? "none" : mode;
+            if (edgeMode === "peek") {
+                edgePeekPhase = 0;
+            } else if (edgeMode !== "none") {
+                idleDirector.cancel();
+            }
+        },
+        getEdgeTuck() {
+            return { side: edgeSide, mode: edgeMode };
+        },
+        triggerSmirk(durationSec = 2.6) {
+            smirkTimeLeft = Math.max(smirkTimeLeft, clamp(durationSec, 0.5, 6));
+        },
         isChinGrabbing() {
             return chinGrabActive;
         },
@@ -2426,6 +2693,17 @@ export function attachNaturalMotion(
             return parameterIds;
         },
         destroy() {
+            poutHeld = false;
+            taskbarMode = "none"; targetTaskbarSinkY = 0; curTaskbarSinkY = 0; lastAppliedSinkY = 0; lastAppliedExtraY = 0; taskbarPeekAmount = 0;
+            lastEmittedSinkY = 0;
+            lastEmittedTaskbarMode = "none";
+            onTaskbarSinkFrame?.(0, "none");
+            edgeSide = "none"; edgeMode = "none"; targetEdgeTuckX = 0; curEdgeTuckX = 0; lastAppliedEdgeX = 0; lastAppliedExtraX = 0; edgePeekAmount = 0; smirkTimeLeft = 0; smirkAmount = 0;
+            lastEmittedEdgeX = 0;
+            lastEmittedEdgeKey = "none:none";
+            onEdgeTuckFrame?.(0, "none", "none");
+            writeNormalized01("smirk", 0);
+
             earTimeLeft = 0; earAmount = 0;
             chinGrabActive = false; chinTargetX = 0; chinTargetY = 0; chinX = 0; chinY = 0; chinAmount = 0; chinMood = "none"; chinBlepAmount = 0; chinStarAmount = 0; chinBeanAmount = 0; chinPoutAmount = 0;
             cheekTimeLeft = 0; cheekAmount = 0; flinchTimeLeft = 0; flinchAmount = 0;

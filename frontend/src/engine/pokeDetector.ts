@@ -7,6 +7,7 @@ export interface PokeInfo {
     escalated: boolean;
     side: -1 | 1;
     zone: "ear" | "head" | "cheek" | "body";
+    wasAlreadyPouting: boolean;
 }
 
 export interface PokeDetectorHandle {
@@ -26,12 +27,18 @@ export interface PokeDetectorOptions {
     /** Vùng tai mèo trái/phải theo tọa độ UV chuẩn hóa của model */
     earLeftZone?: ModelUVZone;
     earRightZone?: ModelUVZone;
+    /** Cho phép các vùng chọt thông thường */
+    isPokeEnabled?: () => boolean;
+    /** Bật/tắt riêng vùng tai */
+    isEarPokeEnabled?: () => boolean;
     /** Chốt đang dỗi hay không để click tiếp khi còn dỗi sẽ gia hạn & nảy 💢 */
     isPouting?: () => boolean;
     /** Cho phép dùng cú chọt khi đang dỗi để kích hoạt runaway */
     isRunawayEnabled?: () => boolean;
     runaway?: RunawayControllerHandle;
     onPoke?: (info: PokeInfo) => void;
+    /** Trả về true nếu đã xử lý riêng (bỏ qua triggerPoke, runaway và onPoke) */
+    interceptPoke?: (info: PokeInfo) => boolean;
 }
 
 const MAX_TAP_MOVE_PX = 6;
@@ -49,10 +56,10 @@ const DEFAULT_EAR_RIGHT_ZONE: ModelUVZone = {
     vMax: 0.095,
 };
 const DEFAULT_CHEEK_ZONE: ModelUVZone = {
-    uMin: 0.26,
-    uMax: 0.74,
-    vMin: 0.17,
-    vMax: 0.29,
+    uMin: 0.40,
+    uMax: 0.63,
+    vMin: 0.137,
+    vMax: 0.174,
 };
 
 export function createPokeDetector({
@@ -62,9 +69,12 @@ export function createPokeDetector({
     cheekZone = DEFAULT_CHEEK_ZONE,
     earLeftZone = DEFAULT_EAR_LEFT_ZONE,
     earRightZone = DEFAULT_EAR_RIGHT_ZONE,
+    isPokeEnabled = () => true,
+    isEarPokeEnabled = () => true,
     isPouting,
     isRunawayEnabled = () => true,
     runaway,
+    interceptPoke,
     onPoke,
 }: PokeDetectorOptions): PokeDetectorHandle {
     let disposed = false;
@@ -118,9 +128,6 @@ export function createPokeDetector({
         const now = performance.now();
         if (runaway?.isFleeing()) return;
 
-        pokeTimes.push(now);
-        pokeTimes = pokeTimes.filter((t) => now - t <= windowMs);
-
         const uv = controller.screenToModelUV(clientX, clientY);
         const fallbackNormX = (clientX - (rect?.left ?? 0)) / (rect?.width || window.innerWidth || 1);
         const fallbackNormY = (clientY - (rect?.top ?? 0)) / (rect?.height || window.innerHeight || 1);
@@ -165,7 +172,27 @@ export function createPokeDetector({
                         ? "head"
                         : "body";
         const wasAlreadyPouting = Boolean(isPouting?.());
-        const escalated = wasAlreadyPouting || pokeTimes.length >= angryThreshold;
+        const activeTimes = pokeTimes.filter((t) => now - t <= windowMs);
+        const nextCount = activeTimes.length + 1;
+        const escalated = wasAlreadyPouting || nextCount >= angryThreshold;
+
+        const info: PokeInfo = {
+            count: nextCount,
+            escalated,
+            side,
+            zone,
+            wasAlreadyPouting,
+        };
+        if (interceptPoke?.(info)) {
+            pokeTimes = [];
+            return;
+        }
+
+        const pokeEnabled = isPokeEnabled();
+        if (isEar ? !isEarPokeEnabled() : !pokeEnabled) return;
+
+        activeTimes.push(now);
+        pokeTimes = activeTimes;
 
         if (zone === "ear" && !escalated) {
             controller.triggerPoke(side, false);
@@ -175,20 +202,18 @@ export function createPokeDetector({
         } else {
             controller.triggerPoke(side, escalated);
         }
-
         if (wasAlreadyPouting && isRunawayEnabled()) {
             runaway?.notifyPokeWhilePouting(side);
         }
-        onPoke?.({
-            count: pokeTimes.length,
-            escalated,
-            side,
-            zone,
-        });
+        onPoke?.(info);
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
-        if (disposed || e.button !== 0) return;
+        if (
+            disposed ||
+            e.button !== 0 ||
+            (!isPokeEnabled() && !isEarPokeEnabled())
+        ) return;
         if (tracking) detachListeners();
 
         tracking = true;

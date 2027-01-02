@@ -7,6 +7,8 @@ export type ActiveChinMood = Exclude<ChinGrabMood, "none">;
 export interface ChinGrabHandle {
     /** Trả về true nếu bấm trúng vùng cằm (App.tsx bỏ qua poke & kéo cửa sổ) */
     tryStart: (e: React.PointerEvent<HTMLElement>) => boolean;
+    /** Hủy thao tác đang giữ mà không phát phản ứng kết thúc */
+    cancel: () => void;
     dispose: () => void;
 }
 
@@ -22,7 +24,7 @@ export interface ChinGrabOptions {
 }
 
 const DEFAULT_CHIN_ZONE: ModelUVZone = {
-    uMin: 0.42,
+    uMin: 0.45,
     uMax: 0.58,
     vMin: 0.170,
     vMax: 0.204,
@@ -241,6 +243,9 @@ export function createChinGrab({
 
     return {
         tryStart,
+        cancel() {
+            finish(false);
+        },
         dispose() {
             disposed = true;
             finish(false);

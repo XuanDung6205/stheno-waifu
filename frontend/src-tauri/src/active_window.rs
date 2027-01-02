@@ -7,6 +7,7 @@ pub struct ActiveWindowInfo {
     pub title: String,
     pub idle_sec: u32,
     pub is_private: bool,
+    pub is_fullscreen: bool,
 }
 
 #[cfg(windows)]
@@ -15,14 +16,17 @@ mod win32 {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::path::Path;
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows_sys::Win32::System::SystemInformation::GetTickCount;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+        GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
     };
 
     const PRIVATE_KEYWORDS: &[&str] = &[
@@ -51,6 +55,49 @@ mod win32 {
             // Dùng GetTickCount + wrapping_sub vì dwTime là u32 (quay vòng mỗi ~49.7 ngày)
             GetTickCount().wrapping_sub(lii.dwTime) / 1000
         }
+    }
+
+    unsafe fn is_window_fullscreen(hwnd: HWND) -> bool {
+        let mut win_rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetWindowRect(hwnd, &mut win_rect) == 0 {
+            return false;
+        }
+
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return false;
+        }
+
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            rcMonitor: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            rcWork: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            dwFlags: 0,
+        };
+        if GetMonitorInfoW(monitor, &mut mi) == 0 {
+            return false;
+        }
+
+        let mon = mi.rcMonitor;
+        win_rect.left <= mon.left + 1
+            && win_rect.top <= mon.top + 1
+            && win_rect.right >= mon.right - 1
+            && win_rect.bottom >= mon.bottom - 1
     }
 
     pub fn get_active_window() -> Option<ActiveWindowInfo> {
@@ -107,12 +154,18 @@ mod win32 {
             let is_private = PRIVATE_KEYWORDS
                 .iter()
                 .any(|kw| exe.contains(kw) || title_lower.contains(kw));
+            let is_fullscreen = if is_private {
+                false
+            } else {
+                is_window_fullscreen(hwnd)
+            };
 
             Some(ActiveWindowInfo {
                 exe: if is_private { "private".into() } else { exe },
                 title: if is_private { String::new() } else { raw_title },
                 idle_sec: get_idle_sec(),
                 is_private,
+                is_fullscreen,
             })
         }
     }
@@ -127,7 +180,7 @@ pub fn spawn_monitor(app: AppHandle) {
     const IDLE_THRESHOLD_SEC: u32 = 180;
 
     thread::spawn(move || {
-        let mut last_key: Option<(String, String, bool)> = None;
+        let mut last_key: Option<(String, String, bool, bool)> = None;
 
         loop {
             if let Some(info) = win32::get_active_window() {
@@ -135,6 +188,7 @@ pub fn spawn_monitor(app: AppHandle) {
                     info.exe.clone(),
                     info.title.clone(),
                     info.idle_sec >= IDLE_THRESHOLD_SEC,
+                    info.is_fullscreen,
                 );
                 if last_key.as_ref() != Some(&key) {
                     last_key = Some(key);

@@ -1066,6 +1066,39 @@ export default function SettingsApp() {
                                         />
                                     </div>
 
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Nựng cằm (Chin Grab)</div>
+                                            <div className="st-row-desc">Cho phép kéo nhẹ cằm để Stheno ngại ngùng và đổi biểu cảm.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.chinGrabEnabled}
+                                            onChange={(v) => update("chinGrabEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Chọt tai (Ear Poke)</div>
+                                            <div className="st-row-desc">Cho phép chọt tai để Stheno giật mình và cụp tai.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.earPokeEnabled}
+                                            onChange={(v) => update("earPokeEnabled", v)}
+                                        />
+                                    </div>
+
+                                    <div className="st-row">
+                                        <div className="st-row-info">
+                                            <div className="st-row-title">Tư thế cầm mic khi TTS</div>
+                                            <div className="st-row-desc">Bật/tắt tư thế đưa mic lên khi giọng TTS đang phát.</div>
+                                        </div>
+                                        <Toggle
+                                            checked={draft.ttsMicPoseEnabled}
+                                            onChange={(v) => update("ttsMicPoseEnabled", v)}
+                                        />
+                                    </div>
+
                                     <div className="st-row" style={dimStyle(draft.pokeEnabled)}>
                                         <div className="st-row-info">
                                             <div className="st-row-title">Bỏ chạy khi dỗi (Runaway)</div>
@@ -1347,6 +1380,7 @@ export default function SettingsApp() {
                                             }
                                         >
                                             <option value="disable_idle">Tắt chuyển động rảnh</option>
+                                            <option value="peek">Trốn dưới taskbar (thỉnh thoảng ngoi nhẹ)</option>
                                             <option value="minimize">Tạm ẩn overlay</option>
                                             <option value="keep">Giữ nguyên bình thường</option>
                                         </select>

@@ -57,6 +57,16 @@ import { TTSLipSyncPlayer } from "./engine/ttsLipSyncPlayer";
 import { createBargeInDetector } from "./engine/bargeInDetector";
 import { getAudioInputConstraints } from "./engine/audioInput";
 import { createChinGrab, type ChinGrabHandle } from "./engine/chinGrab";
+import {
+  createTaskbarHideController,
+  type TaskbarHideHandle,
+  type TaskbarHideReason,
+  type TaskbarHideState,
+} from "./engine/taskbarHide";
+import {
+  createEdgeTuckController,
+  type EdgeTuckHandle,
+} from "./engine/edgeTuck";
 
 interface SttCapture {
   stream: MediaStream;
@@ -100,6 +110,23 @@ function resolveEntranceMode(mode: EntranceSettingMode): EntranceMode {
   }
   return picked;
 }
+
+const POUT_POKES_TO_HIDE = 2; // đổi thành 1 nếu muốn chọt thêm 1 cái lúc dỗi là tụt xuống luôn
+const TASKBAR_HIDE_LINES = [
+  "Hứ! Chọc nữa là mình xuống dưới taskbar trốn luôn đó!",
+  "Thôi không chơi với bạn nữa, mình đi trốn đây!",
+  "Mệt quá à, lặn xuống đây cho yên thân...",
+];
+const TASKBAR_FOUND_LINES = [
+  "Á! Tai ló có tí xíu mà cũng bấm trúng nữa à...",
+  "Hyaa! Bị bắt gặp rồi, thôi tha cho mình đi!",
+  "Ơ... vừa nhú lên chút xíu đã bị túm rồi!",
+];
+const TASKBAR_PAT_LINES = [
+  "Ư... xoa đầu năn nỉ thì mình ngoi lên lại vậy...",
+  "Thôi được rồi, hết giận rồi nè~",
+  "Hứ, lần này tha đó nha...",
+];
 
 const CHIN_LINES = {
   shy: [
@@ -236,6 +263,10 @@ export default function App() {
   const quickMenuLookRef = useRef({ x: 0.55, y: -0.35 });
   const pendingSttFinalsRef = useRef<string[]>([]);
   const emitSttFinalRef = useRef<((text: string) => void) | null>(null);
+  const taskbarHideRef = useRef<TaskbarHideHandle | null>(null);
+  const edgeTuckRef = useRef<EdgeTuckHandle | null>(null);
+  const poutHidePokesRef = useRef(0);
+  const lastTaskbarCoaxAtRef = useRef(0);
 
   const sendChatRef = useRef<((text: string) => Promise<void>) | null>(null);
   const sttCaptureRef = useRef<SttCapture | null>(null);
@@ -253,6 +284,7 @@ export default function App() {
   const wsStatusRef = useRef<WsStatus>(wsStatus);
   wsStatusRef.current = wsStatus;
   const [isThinking, setIsThinking] = useState(false);
+  const [isAiSpeaking, setIsAiSpeaking] = useState(false);
   const isThinkingRef = useRef(isThinking);
   isThinkingRef.current = isThinking;
   const wasConnectedRef = useRef(false);
@@ -287,6 +319,21 @@ export default function App() {
       vfx?.spawnSigh();
     }
   }, [assistantState, motionReady]);
+
+  useEffect(() => {
+    if (!motionReady) return;
+    if (
+      isThinking ||
+      isAiSpeaking ||
+      (sttStatus === "listening" && sttTranscript.trim().length > 0) ||
+      sttStatus === "processing"
+    ) {
+      const tbReason = taskbarHideRef.current?.getReason() ?? "none";
+      if (tbReason === "angry" || tbReason === "idle") {
+        void taskbarHideRef.current?.show();
+      }
+    }
+  }, [motionReady, isThinking, isAiSpeaking, sttStatus, sttTranscript]);
 
   // 1) Audio Visualizer: mode, bật/tắt và đổi màu nói vs nghe nhạc
   useEffect(() => {
@@ -332,9 +379,18 @@ export default function App() {
   }, [settings.zoomScale, motionReady]);
 
   useEffect(() => {
+    if (motionReady) {
+      controllerRef.current?.setTtsMicPoseEnabled(settings.ttsMicPoseEnabled);
+    }
+  }, [settings.ttsMicPoseEnabled, motionReady]);
+
+  useEffect(() => {
     if (!settings.headpatEnabled) {
       controllerRef.current?.setHeadpat(false, 0);
       vfxRef.current?.setHeadpatActive(false);
+    }
+    if (!settings.chinGrabEnabled) {
+      chinGrabRef.current?.cancel();
     }
     if (!settings.dizzyEnabled) {
       controllerRef.current?.clearDizzy();
@@ -352,6 +408,7 @@ export default function App() {
     }
   }, [
     settings.headpatEnabled,
+    settings.chinGrabEnabled,
     settings.dizzyEnabled,
     settings.pokeEnabled,
     settings.runawayEnabled,
@@ -400,10 +457,16 @@ export default function App() {
       }
     };
 
-    const restoreFromGaming = (ctrl?: NaturalMotionController | null) => {
+    const restoreFromGaming = (
+      ctrl?: NaturalMotionController | null,
+      allowShowTaskbar = true
+    ) => {
       if (hiddenByGamingRef.current) {
         hiddenByGamingRef.current = false;
         setMainWindowHidden(false);
+      }
+      if (allowShowTaskbar && taskbarHideRef.current?.getReason() === "gaming") {
+        void taskbarHideRef.current.show();
       }
       if (disabledIdleByGamingRef.current) {
         disabledIdleByGamingRef.current = false;
@@ -416,6 +479,7 @@ export default function App() {
       .map((k) => k.trim().toLowerCase())
       .filter(Boolean);
 
+    let prevWasYtFs = false;
     const stop = startWindowWatcher({
       dwellMs: settings.windowDwellMs,
       cooldownMs: settings.windowCooldownMs,
@@ -423,24 +487,82 @@ export default function App() {
       browserSiteTracking: settings.browserSiteTracking,
       privateKeywords: extraKeywords,
       debug: settings.windowDebugLog,
-      onChange: (_info, kind) => {
+      onChange: (info, kind, site) => {
         const s = settingsRef.current;
+        const tb = taskbarHideRef.current;
+        const et = edgeTuckRef.current;
+        const prevKind = prevActivityKindRef.current;
+        const isYtFullscreen =
+          kind === "video" && site === "youtube" && Boolean(info.is_fullscreen);
+        const prevGaming = prevKind === "gaming" || prevWasYtFs;
+        const nextGamingLike = kind === "gaming" || isYtFullscreen;
+        const nextHidesTaskbar =
+          kind === "private" ||
+          isYtFullscreen ||
+          (kind === "gaming" && s.gamingBehavior === "peek");
 
-        // Rời khỏi game thì hiện lại cửa sổ và khôi phục trạng thái Idle trước đó
-        if (prevActivityKindRef.current === "gaming" && kind !== "gaming") {
-          restoreFromGaming(motionController);
+        if (prevGaming && !nextGamingLike) {
+          restoreFromGaming(motionController, !nextHidesTaskbar);
+        } else if (
+          prevGaming &&
+          !nextHidesTaskbar &&
+          tb?.getReason() === "gaming"
+        ) {
+          void tb.show();
+        }
+        if (prevKind === "private" && kind !== "private") {
+          if (!nextHidesTaskbar && tb?.getReason() === "private") {
+            void tb.show();
+          }
+        }
+        if (prevKind === "coding" && kind !== "coding" && !nextHidesTaskbar) {
+          if ((et?.getState() ?? "idle") !== "idle") {
+            void et?.show();
+          }
         }
         prevActivityKindRef.current = kind;
+        prevWasYtFs = isYtFullscreen;
 
-        if (kind === "coding") {
-          motionController.wakeUp();
-          motionController.triggerStarEyes(2.0);
-          vfxRef.current?.spawnSparkle(1);
+        if (kind === "private") {
+          const savedPos = et?.cancelAndGetReturnPos() ?? null;
+          void tb?.hide("private", {
+            force: prevGaming,
+            returnPosOverride: savedPos,
+          });
+        } else if (isYtFullscreen) {
+          disabledIdleByGamingRef.current = true;
+          motionController.setIdleEnabled(false);
+          const savedPos = et?.cancelAndGetReturnPos() ?? null;
+          void tb?.hide("gaming", {
+            force: prevKind === "private",
+            returnPosOverride: savedPos,
+          });
+        } else if (kind === "coding") {
+          if (s.positionLocked || !et) {
+            motionController.wakeUp();
+            motionController.triggerStarEyes(2.0);
+            vfxRef.current?.spawnSparkle(1);
+          } else if (et.getState() === "idle") {
+            if (tb && tb.getState() !== "idle") {
+              if (tb.getReason() === "idle") void tb.show();
+            } else {
+              void et.tuck();
+            }
+          }
         } else if (kind === "gaming") {
           if (s.gamingBehavior === "disable_idle") {
             disabledIdleByGamingRef.current = true;
             motionController.setIdleEnabled(false);
+          } else if (s.gamingBehavior === "peek") {
+            disabledIdleByGamingRef.current = true;
+            motionController.setIdleEnabled(false);
+            const savedPos = et?.cancelAndGetReturnPos() ?? null;
+            void tb?.hide("gaming", {
+              force: prevKind === "private",
+              returnPosOverride: savedPos,
+            });
           } else if (s.gamingBehavior === "minimize") {
+            void et?.cancelAndGetReturnPos();
             hiddenByGamingRef.current = true;
             disabledIdleByGamingRef.current = true;
             motionController.setIdleEnabled(false);
@@ -448,7 +570,9 @@ export default function App() {
             setMainWindowHidden(true);
           }
         } else if (kind === "idle") {
-          motionController.triggerIdleAction("nap");
+          if ((et?.getState() ?? "idle") === "idle") {
+            motionController.triggerIdleAction("nap");
+          }
         }
       },
     });
@@ -456,7 +580,13 @@ export default function App() {
     return () => {
       stop();
       prevActivityKindRef.current = null;
-      restoreFromGaming(controllerRef.current);
+      restoreFromGaming(controllerRef.current, true);
+      if (taskbarHideRef.current?.getReason() === "private") {
+        void taskbarHideRef.current.show();
+      }
+      if ((edgeTuckRef.current?.getState() ?? "idle") !== "idle") {
+        void edgeTuckRef.current?.show();
+      }
     };
   }, [
     motionReady,
@@ -564,11 +694,35 @@ export default function App() {
       };
     }
 
-    // let zoomScale = 1;
-    // let zoomOffsetY = 0;
     document.documentElement.style.setProperty("--stheno-zoom-scale", "1");
     document.documentElement.style.setProperty("--stheno-zoom-head-delta", "0px");
     document.documentElement.style.setProperty("--stheno-zoom-offset-y", "0px");
+    document.documentElement.style.setProperty("--stheno-taskbar-sink-y", "0px");
+    document.documentElement.style.setProperty("--stheno-vfx-sink-y", "0px");
+    document.documentElement.style.setProperty("--stheno-edge-tuck-x", "0px");
+    let haloEdgeOpacity = 1;
+
+    const applyVfxTaskbarAttrs = (
+      state: TaskbarHideState,
+      reason: TaskbarHideReason,
+      soothing = false
+    ) => {
+      const el = vfxElRef.current;
+      if (!el) return;
+      el.dataset.taskbarState = state;
+      el.dataset.taskbarReason = reason;
+      el.dataset.soothing = soothing ? "true" : "false";
+    };
+    document.documentElement.style.setProperty("--stheno-halo-scale", "1");
+    document.documentElement.style.setProperty("--stheno-halo-opacity", "1");
+    let haloZoomOpacity = 1;
+    let haloTaskbarOpacity = 1;
+    const syncHaloOpacity = () => {
+      document.documentElement.style.setProperty(
+        "--stheno-halo-opacity",
+        (haloZoomOpacity * haloTaskbarOpacity * haloEdgeOpacity).toFixed(3)
+      );
+    };
 
     let cancelled = false;
     let initialized = false;
@@ -656,8 +810,12 @@ export default function App() {
           el.dataset.active = level > 0.01 ? "true" : "false";
         },
         onZoomFrame: (scale, headDeltaY, offsetY) => {
-          // zoomScale = scale;
-          // zoomOffsetY = offsetY;
+          const haloScale =
+            scale >= 1
+              ? Math.min(1.12, 1 + (scale - 1) * 0.22)
+              : Math.max(0.55, 1 - (1 - scale) * 0.7);
+          haloZoomOpacity =
+            scale > 1.25 ? Math.max(0.72, 1 - (scale - 1.25) * 0.45) : 1;
 
           document.documentElement.style.setProperty("--stheno-zoom-scale", scale.toString());
           document.documentElement.style.setProperty(
@@ -665,6 +823,47 @@ export default function App() {
             `${headDeltaY}px`
           );
           document.documentElement.style.setProperty("--stheno-zoom-offset-y", `${offsetY}px`);
+          document.documentElement.style.setProperty(
+            "--stheno-halo-scale",
+            haloScale.toFixed(3)
+          );
+          syncHaloOpacity();
+        },
+        onTaskbarSinkFrame: (sinkY, mode) => {
+
+          const tbReason = taskbarHideRef.current?.getReason() ?? "none";
+          if (tbReason === "private") {
+            haloTaskbarOpacity = 0;
+          } else if (tbReason === "gaming") {
+            haloTaskbarOpacity = mode === "peek" ? 0.3 : 0;
+          } else {
+            haloTaskbarOpacity =
+              mode === "hidden" ? 0 : mode === "tucked" ? 0.42 : mode === "peek" ? 0.85 : 1;
+          }
+          const zoomScale = motionController.getZoom().current || 1;
+          const liftFactor = Math.min(1, sinkY / 120);
+          const rawLift =
+            mode === "peek"
+              ? 20 + 16 * zoomScale
+              : 34 + 24 * zoomScale;
+          const vfxSinkY = Math.max(0, sinkY - rawLift * liftFactor);
+          document.documentElement.style.setProperty(
+            "--stheno-taskbar-sink-y",
+            `${sinkY.toFixed(2)}px`
+          );
+          document.documentElement.style.setProperty(
+            "--stheno-vfx-sink-y",
+            `${vfxSinkY.toFixed(2)}px`
+          );
+          syncHaloOpacity();
+        },
+        onEdgeTuckFrame: (offsetX, _side, mode) => {
+          haloEdgeOpacity = mode === "tucked" ? 0.65 : mode === "peek" ? 0.85 : 1;
+          document.documentElement.style.setProperty(
+            "--stheno-edge-tuck-x",
+            `${offsetX.toFixed(2)}px`
+          );
+          syncHaloOpacity();
         },
         onHeadpatChange: (active) => {
           vfx?.setHeadpatActive(active);
@@ -672,12 +871,34 @@ export default function App() {
         onAngryChange: (active, side) => {
           angryActiveRef.current = active;
           vfx?.setAngryActive(active, side);
-          if (!active) runaway?.resetEscapes();
+          if (!active && (taskbarHideRef.current?.getState() ?? "idle") === "idle") {
+            runaway?.resetEscapes();
+            poutHidePokesRef.current = 0;
+          }
         },
         onAngryPulse: () => {
           vfx?.pulseAnger();
         },
+        canTaskbarHide: () =>
+          !settingsRef.current.positionLocked &&
+          (edgeTuckRef.current?.getState() ?? "idle") === "idle" &&
+          (taskbarHideRef.current?.getState() ?? "idle") === "idle" &&
+          !speechRef.current.isSpeaking &&
+          !isThinkingRef.current,
         onIdleVfx: (ev) => {
+          if (ev.type === "taskbarHide") {
+            if (
+              !settingsRef.current.positionLocked &&
+              (edgeTuckRef.current?.getState() ?? "idle") === "idle" &&
+              (taskbarHideRef.current?.getState() ?? "idle") === "idle" &&
+              !speechRef.current.isSpeaking &&
+              !isThinkingRef.current
+            ) {
+              void taskbarHideRef.current?.hide("idle");
+            }
+            return;
+          }
+
           if (!vfx) return;
           if (ev.type === "curious") vfx.spawnCurious(ev.side);
           else if (ev.type === "note") vfx.spawnNote(ev.side);
@@ -692,6 +913,7 @@ export default function App() {
       controller = motionController;
       controllerRef.current = motionController;
       motionController.setMusicEnabled(settingsRef.current.musicDanceEnabled);
+      motionController.setTtsMicPoseEnabled(settingsRef.current.ttsMicPoseEnabled);
       setMotionReady(true);
 
       stopHeartbeat = startPresenceHeartbeat();
@@ -781,20 +1003,72 @@ export default function App() {
           "[Stheno] Không gắn được desktopCursor (mở ngoài Tauri hoặc thiếu quyền?):",
           cursorErr
         );
+
       }
+
+      const pickRandom = (lines: readonly string[]) =>
+        lines[Math.floor(Math.random() * lines.length)];
+
+      const coaxFromTaskbar = (kind: "ear" | "head" | "cheek" | "pat", side: -1 | 1) => {
+        const tb = taskbarHideRef.current;
+        if (!tb || tb.getState() !== "hidden") return;
+        const tbReason = tb.getReason();
+        if (tbReason !== "angry" && tbReason !== "idle") return;
+        poutHidePokesRef.current = 0;
+        lastTaskbarCoaxAtRef.current = performance.now();
+        if (tbReason === "angry") {
+          motionController.setPoutHold(false);
+          motionController.clearPout();
+        }
+        if (kind === "ear") {
+          motionController.triggerPoke(side, false);
+          motionController.triggerEarSlump(side);
+        } else if (kind === "cheek") {
+          motionController.triggerCheekPoke(side);
+        } else if (kind === "head") {
+          motionController.triggerPoke(side, false);
+        }
+        speechRef.current.say(
+          pickRandom(kind === "pat" ? TASKBAR_PAT_LINES : TASKBAR_FOUND_LINES)
+        );
+        void tb.show();
+      };
 
       try {
         const dispose = await attachHeadpatDetector({
-          canvas: instance.canvas,
-          controller: motionController,
-          headZone: { uMin: 0.35, uMax: 0.65, vMin: -0.01, vMax: 0.110 },
-          isEnabled: () => settingsRef.current.headpatEnabled,
+          hoverZone: { uMin: 0.28, uMax: 0.72, vMin: -0.02, vMax: 0.155 },
+          hoverExitPadding: 0.045,
+          isHoverEnabled: () =>
+            taskbarHideRef.current?.getState() === "hidden" &&
+            taskbarHideRef.current?.getReason() === "idle",
+          onHeadHoverChange: (hovering, side) => {
+            taskbarHideRef.current?.setIdleHover(hovering, side);
+          },
+
+          onPatActive: () => {
+            const tb = taskbarHideRef.current;
+            if (!tb || tb.getState() !== "hidden") return;
+            if (tb.getReason() === "angry") {
+              tb.setPatting(true);
+            } else if (tb.getReason() === "idle") {
+              coaxFromTaskbar("pat", 1);
+            }
+          },
+          onPatEnd: () => {
+            taskbarHideRef.current?.setPatting(false);
+          },
           onPatStart: () => {
+            if ((taskbarHideRef.current?.getState() ?? "idle") !== "idle") return;
+            if (performance.now() - lastTaskbarCoaxAtRef.current < 1500) return;
             if (speechRef.current.isSpeaking) return;
             const line =
               HEADPAT_LINES[Math.floor(Math.random() * HEADPAT_LINES.length)];
             speechRef.current.say(line);
           },
+          canvas: instance.canvas,
+          controller: motionController,
+          headZone: { uMin: 0.35, uMax: 0.65, vMin: -0.01, vMax: 0.110 },
+          isEnabled: () => settingsRef.current.headpatEnabled,
         });
         if (cancelled) {
           dispose();
@@ -808,6 +1082,10 @@ export default function App() {
       try {
         const drag = createDragInertia({
           controller: motionController,
+          onDragStart: () => {
+            edgeTuckRef.current?.cancelForUserDrag();
+            taskbarHideRef.current?.cancelForUserDrag();
+          },
           isDizzyEnabled: () => settingsRef.current.dizzyEnabled,
           onDizzyStart: () => {
             if (dizzySpeechTimerRef.current !== null) {
@@ -835,12 +1113,16 @@ export default function App() {
           cheekZone: { uMin: 0.40, uMax: 0.63, vMin: 0.137, vMax: 0.174 },
           earLeftZone: { uMin: 0.29, uMax: 0.44, vMin: -0.01, vMax: 0.095 },
           earRightZone: { uMin: 0.56, uMax: 0.71, vMin: -0.01, vMax: 0.095 },
+          isPokeEnabled: () => settingsRef.current.pokeEnabled,
+          isEarPokeEnabled: () => settingsRef.current.earPokeEnabled,
           isPouting: () => angryActiveRef.current,
           isRunawayEnabled: () =>
-            settingsRef.current.pokeEnabled &&
             settingsRef.current.runawayEnabled &&
             !settingsRef.current.positionLocked,
-          onPoke: ({ escalated, zone }) => {
+          onPoke: ({ escalated, zone, side }) => {
+            if (zone === "ear" && !escalated && settingsRef.current.vfxEnabled) {
+              vfxRef.current?.spawnSparkle(side);
+            }
             const now = performance.now();
             if (speechRef.current.isSpeaking) return;
             if (escalated) {
@@ -868,13 +1150,63 @@ export default function App() {
               speechRef.current.say(line);
             }
           },
+          interceptPoke: (info) => {
+            const tb = taskbarHideRef.current;
+            const tbState = tb?.getState() ?? "idle";
+
+            if (tbState === "dropping" || tbState === "returning") return true;
+
+            if (tbState === "hidden") {
+              const tbReason = tb?.getReason() ?? "none";
+              if (tbReason === "private") {
+                motionController.triggerBlink(true);
+                if (settingsRef.current.vfxEnabled) {
+                  if (Math.random() < 0.55) vfxRef.current?.spawnCurious(info.side);
+                  else vfxRef.current?.spawnShyHeart(info.side);
+                }
+                return true;
+              }
+              if (tbReason === "gaming") {
+                return true;
+              }
+              if (info.zone === "ear" || info.zone === "head" || info.zone === "cheek") {
+                coaxFromTaskbar(info.zone, info.side);
+              }
+              return true;
+            }
+
+            if (!info.wasAlreadyPouting) {
+              poutHidePokesRef.current = 0;
+              return false;
+            }
+            if (settingsRef.current.positionLocked || !tb) return false;
+
+            poutHidePokesRef.current += 1;
+            if (poutHidePokesRef.current < POUT_POKES_TO_HIDE) return false;
+
+            poutHidePokesRef.current = 0;
+            runawayRef.current?.cancel();
+            motionController.triggerPoke(info.side, true);
+            speechRef.current.say(pickRandom(TASKBAR_HIDE_LINES));
+            void tb.hide("angry");
+            return true;
+          },
         });
         pokeHandleRef.current = poke;
         const chinGrab = createChinGrab({
           controller: motionController,
           chinZone: { uMin: 0.42, uMax: 0.58, vMin: 0.170, vMax: 0.204 },
-          isEnabled: () => settingsRef.current.pokeEnabled,
+          isEnabled: () => settingsRef.current.chinGrabEnabled,
           onMoodChange: (mood) => {
+            if (settingsRef.current.vfxEnabled) {
+              if (mood === "pout") {
+                vfxRef.current?.spawnExclaim();
+              } else if (mood === "shy") {
+                vfxRef.current?.spawnShyHeart();
+              } else {
+                vfxRef.current?.spawnSparkle();
+              }
+            }
             const now = performance.now();
             if (speechRef.current.isSpeaking) return;
             const cooldown = mood === "pout" ? 1800 : 2800;
@@ -885,6 +1217,77 @@ export default function App() {
           },
         });
         chinGrabRef.current = chinGrab;
+        const taskbarHide = createTaskbarHideController({
+          privatePeekIntervalMs: [9000, 16000],
+          privatePeekDurationMs: [2000, 2800],
+          gamingPeekIntervalMs: [28000, 45000],
+          gamingPeekDurationMs: [2000, 2800],
+          onPrivatePeek: (side) => {
+            if (!settingsRef.current.vfxEnabled) return;
+            if (Math.random() < 0.55) vfxRef.current?.spawnCurious(side);
+            else vfxRef.current?.spawnShyHeart(side);
+          },
+          controller: motionController,
+          isPositionLocked: () => settingsRef.current.positionLocked,
+          peekIntervalMs: [6000, 9000],
+          peekDurationMs: [2200, 3000],
+          angryMaxHideMs: 15000,
+          angrySootheMs: 1500,
+          idleHideDurationMs: [15000, 15000],
+          onStateChange: (tbState, tbReason) => {
+            if (tbReason === "private") {
+              haloTaskbarOpacity = 0;
+              syncHaloOpacity();
+            } else if (tbReason === "gaming") {
+              haloTaskbarOpacity = motionController.getTaskbarMode() === "peek" ? 0.3 : 0;
+              syncHaloOpacity();
+            } else if (tbState === "idle") {
+              haloTaskbarOpacity = 1;
+              syncHaloOpacity();
+            }
+            applyVfxTaskbarAttrs(tbState, tbReason, false);
+            if (tbState === "idle") {
+              poutHidePokesRef.current = 0;
+            }
+          },
+          onSoothingChange: (soothing) => {
+            const tb = taskbarHideRef.current;
+            if (!tb) return;
+            applyVfxTaskbarAttrs(tb.getState(), tb.getReason(), soothing);
+          },
+          onAngrySootheMid: () => {
+            motionController.triggerBlink(true);
+          },
+          onAngrySoothed: () => {
+            poutHidePokesRef.current = 0;
+            lastTaskbarCoaxAtRef.current = performance.now();
+            motionController.setPoutHold(false);
+            motionController.clearPout();
+            speechRef.current.say(pickRandom(TASKBAR_PAT_LINES));
+          },
+          onIdleHoverPeek: (side) => {
+            if (!settingsRef.current.vfxEnabled) return;
+            if (Math.random() < 0.6) vfxRef.current?.spawnCurious(side);
+            else vfxRef.current?.spawnSigh();
+          },
+        });
+        taskbarHideRef.current = taskbarHide;
+        (window as unknown as Record<string, unknown>).__sthenoTaskbar = taskbarHide;
+        const edgeTuck = createEdgeTuckController({
+          controller: motionController,
+          isPositionLocked: () => settingsRef.current.positionLocked,
+          firstPeekDelayMs: [12000, 20000],
+          peekIntervalMs: [30000, 60000],
+          peekDurationMs: [2800, 3800],
+          onPeek: (side) => {
+            motionController.triggerSmirk(2.8);
+            if (settingsRef.current.vfxEnabled && Math.random() < 0.45) {
+              vfxRef.current?.spawnSparkle(side === "right" ? -1 : 1);
+            }
+          },
+        });
+        edgeTuckRef.current = edgeTuck;
+        (window as unknown as Record<string, unknown>).__sthenoEdgeTuck = edgeTuck;
       } catch (dragErr) {
         console.warn("[Stheno] Không gắn được dragInertia:", dragErr);
       }
@@ -972,6 +1375,11 @@ export default function App() {
       document.documentElement.style.removeProperty("--stheno-zoom-scale");
       document.documentElement.style.removeProperty("--stheno-zoom-head-delta");
       document.documentElement.style.removeProperty("--stheno-zoom-offset-y");
+      document.documentElement.style.removeProperty("--stheno-taskbar-sink-y");
+      document.documentElement.style.removeProperty("--stheno-vfx-sink-y");
+      document.documentElement.style.removeProperty("--stheno-edge-tuck-x");
+      document.documentElement.style.removeProperty("--stheno-halo-scale");
+      document.documentElement.style.removeProperty("--stheno-halo-opacity");
 
       unlistenTray?.();
       unlistenSettings?.();
@@ -990,6 +1398,12 @@ export default function App() {
       pokeHandleRef.current = null;
       chinGrabRef.current?.dispose();
       chinGrabRef.current = null;
+      taskbarHideRef.current?.dispose();
+      taskbarHideRef.current = null;
+      delete (window as unknown as Record<string, unknown>).__sthenoTaskbar;
+      edgeTuckRef.current?.dispose();
+      edgeTuckRef.current = null;
+      delete (window as unknown as Record<string, unknown>).__sthenoEdgeTuck;
       controller?.destroy();
       controllerRef.current = null;
       if (model) {
@@ -1022,9 +1436,11 @@ export default function App() {
       },
       onChunkStart: (sentence) => {
         setIsThinking(false);
+        setIsAiSpeaking(true);
         speechRef.current.showChunk(sentence);
       },
       onQueueEmpty: () => {
+        setIsAiSpeaking(false);
         speechRef.current.finishSpeaking();
         controllerRef.current?.setMouthOpen(null);
         if (pendingChatBlep) {
@@ -1038,6 +1454,7 @@ export default function App() {
     const triggerBargeIn = () => {
       turnActive = false; pendingChatBlep = false;
       setIsThinking(false);
+      setIsAiSpeaking(false);
 
       activeTurnId += 1;
       player.stop();
@@ -1146,6 +1563,7 @@ export default function App() {
           turnActive = false;
           pendingChatBlep = false;
           setIsThinking(false);
+          setIsAiSpeaking(false);
           if (typeof msg.turn_id === "number") {
             activeTurnId = Math.max(activeTurnId, msg.turn_id);
           }
@@ -1180,6 +1598,7 @@ export default function App() {
           turnActive = false;
           if (!player.isPlaying) {
             setIsThinking(false);
+            setIsAiSpeaking(false);
             speechRef.current.finishSpeaking();
             controllerRef.current?.setMouthOpen(null);
             if (pendingChatBlep) {
@@ -1191,6 +1610,7 @@ export default function App() {
           turnActive = false;
           pendingChatBlep = false;
           setIsThinking(false);
+          setIsAiSpeaking(false);
           console.error("[SthenoServer error]", msg.message);
         }
       };
@@ -1200,6 +1620,7 @@ export default function App() {
         if (!disposed) {
           setWsStatus("disconnected");
           setIsThinking(false);
+          setIsAiSpeaking(false);
         }
         sttSessionActiveRef.current = false;
         discardNextSttFinalRef.current = false;
@@ -1361,6 +1782,7 @@ export default function App() {
       speechRef.current.interrupt();
       controllerRef.current?.setMouthOpen(null);
       setIsThinking(true);
+      setIsAiSpeaking(false);
       turnActive = true; pendingChatBlep = false;
       ws.send(
         JSON.stringify({ type: "chat", turn_id: activeTurnId, message: clean })
@@ -1374,6 +1796,7 @@ export default function App() {
       speechRef.current.interrupt();
       controllerRef.current?.setMouthOpen(null);
       setIsThinking(false);
+      setIsAiSpeaking(false);
       turnActive = false; pendingChatBlep = false;
       const restartStt =
         AI_BACKEND_ENABLED &&
@@ -1689,10 +2112,17 @@ export default function App() {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, [data-no-drag]")) return;
     e.preventDefault();
-    const positionLocked = settingsRef.current.positionLocked;
+    const tbState = taskbarHideRef.current?.getState() ?? "idle";
+    const isTaskbarBusy = tbState !== "idle";
+    const positionLocked = settingsRef.current.positionLocked || isTaskbarBusy;
     if (!positionLocked) runawayRef.current?.cancel();
-    if (chinGrabRef.current?.tryStart(e)) return;
-    if (settingsRef.current.pokeEnabled) {
+    if (!isTaskbarBusy && chinGrabRef.current?.tryStart(e)) {
+      return;
+    }
+    if (
+      settingsRef.current.pokeEnabled ||
+      settingsRef.current.earPokeEnabled
+    ) {
       pokeHandleRef.current?.handlePointerDown(e);
     }
     if (!positionLocked) dragHandleRef.current?.beginDrag(e);
@@ -1729,16 +2159,7 @@ export default function App() {
   const vizStyle: React.CSSProperties =
     settings.visualizerMode === "halo"
       ? {
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        pointerEvents: "none",
-        zIndex: 0,
         visibility: settings.visualizerEnabled ? "visible" : "hidden",
-        transformOrigin: "50% 18%",
-        transform:
-          "translateY(var(--stheno-vfx-shift-y, 0px)) scale(var(--stheno-vfx-scale, 1))",
       }
       : {
         position: "absolute",
@@ -1789,6 +2210,8 @@ export default function App() {
           inset: 0,
           pointerEvents: "none",
           zIndex: 15,
+          transform:
+            "translateY(min(var(--stheno-taskbar-sink-y, 0px), calc(100vh - 160px)))",
         }}
       >
         <SpeechBubble

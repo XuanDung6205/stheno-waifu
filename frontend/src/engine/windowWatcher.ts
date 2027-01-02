@@ -18,6 +18,7 @@ export interface ActiveWindowInfo {
     title: string;
     idle_sec: number;
     is_private: boolean;
+    is_fullscreen?: boolean;
 }
 
 export type ActivityKind =
@@ -121,6 +122,14 @@ export interface WindowWatcherOptions {
     browserSiteTracking?: boolean;
     /** Từ khóa chặn riêng tư bổ sung phía frontend (đã tách thành mảng) */
     privateKeywords?: string[];
+    /** Độ trễ khi vào chế độ riêng tư (ms) */
+    privateDwellMs?: number;
+    /** Độ trễ khi rời chế độ riêng tư (ms) */
+    privateExitDwellMs?: number;
+    /** Độ trễ khi vào full màn hình YouTube (ms) */
+    videoFullscreenDwellMs?: number;
+    /** Độ trễ khi thoát full màn hình YouTube (ms) */
+    videoFullscreenExitDwellMs?: number;
     /** Log mọi lần đổi cửa sổ ra Console để soi đúng tên .exe và site */
     debug?: boolean;
     onChange: (info: ActiveWindowInfo, kind: ActivityKind, site: BrowserSite) => void;
@@ -131,6 +140,10 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
     const cooldownMs = options.cooldownMs ?? 45000;
     const idleThresholdSec = options.idleThresholdSec ?? 180;
     const browserSiteTracking = options.browserSiteTracking ?? true;
+    const privateDwellMs = options.privateDwellMs ?? 350;
+    const privateExitDwellMs = options.privateExitDwellMs ?? 1800;
+    const videoFullscreenDwellMs = options.videoFullscreenDwellMs ?? 800;
+    const videoFullscreenExitDwellMs = options.videoFullscreenExitDwellMs ?? 1000;
     const extraPrivateKeywords = (options.privateKeywords ?? [])
         .map((k) => k.trim().toLowerCase())
         .filter(Boolean);
@@ -175,7 +188,14 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
             browserSiteTracking && (kind === "browsing" || kind === "video")
                 ? detectBrowserSite(info.title)
                 : "none";
-        const stateKey = site !== "none" ? `${kind}:${site}` : kind;
+        const isYtFullscreen =
+            kind === "video" && site === "youtube" && Boolean(info.is_fullscreen);
+        const stateKey =
+            site !== "none"
+                ? isYtFullscreen
+                    ? `${kind}:${site}:fullscreen`
+                    : `${kind}:${site}`
+                : kind;
 
         if (options.debug) {
             console.info("[Stheno Window]", kind, site, info);
@@ -210,6 +230,22 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
         pendingKind = kind;
         pendingSite = site;
 
+        const wasYtFsNow = lastStateKey === "video:youtube:fullscreen";
+        const leavingPrivateNow = lastStateKey === "private" && kind !== "private";
+        const enteringYtFsNow = isYtFullscreen && !wasYtFsNow;
+        const leavingYtFsNow = wasYtFsNow && !isYtFullscreen;
+
+        const effectiveDwellMs =
+            kind === "private"
+                ? privateDwellMs
+                : leavingPrivateNow
+                    ? privateExitDwellMs
+                    : enteringYtFsNow
+                        ? videoFullscreenDwellMs
+                        : leavingYtFsNow
+                            ? videoFullscreenExitDwellMs
+                            : dwellMs;
+
         dwellTimer = window.setTimeout(() => {
             if (disposed || !pendingInfo || !pendingStateKey) return;
 
@@ -217,8 +253,15 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
             const finalInfo = pendingInfo;
             const finalKind = pendingKind;
             const finalSite = pendingSite;
+            const wasYtFs = lastStateKey === "video:youtube:fullscreen";
+            const nowYtFs = finalKey === "video:youtube:fullscreen";
             const leavingGaming =
                 lastStateKey === "gaming" && finalKind !== "gaming";
+            const leavingPrivate =
+                lastStateKey === "private" && finalKind !== "private";
+            const leavingCoding =
+                lastStateKey === "coding" && finalKind !== "coding";
+            const togglingYtFs = wasYtFs !== nowYtFs;
             clearPending();
 
             if (finalKey === lastStateKey) return;
@@ -226,11 +269,17 @@ export function startWindowWatcher(options: WindowWatcherOptions): () => void {
 
             const now = Date.now();
             const prev = lastReactedAt.get(finalKey) ?? 0;
-            if (!leavingGaming && now - prev < cooldownMs) return;
+            const bypassCooldown =
+                leavingGaming ||
+                leavingPrivate ||
+                leavingCoding ||
+                togglingYtFs ||
+                finalKind === "private";
+            if (!bypassCooldown && now - prev < cooldownMs) return;
 
             lastReactedAt.set(finalKey, now);
             options.onChange(finalInfo, finalKind, finalSite);
-        }, dwellMs);
+        }, effectiveDwellMs);
 
     }).then((fn) => {
         if (disposed) {

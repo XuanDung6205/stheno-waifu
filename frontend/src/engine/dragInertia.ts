@@ -17,6 +17,7 @@ export interface DragInertiaHandle {
 
 interface DragInertiaOptions {
     controller: NaturalMotionController;
+    onDragStart?: () => void;
     /** Ngưỡng điểm lắc để kích hoạt chóng mặt khi thả (~2.5-3 nhịp lắc qua lại nhanh) */
     dizzyThreshold?: number;
     /** Thời gian chờ giữa 2 lần phát câu thoại chóng mặt (ms) */
@@ -28,11 +29,13 @@ interface DragInertiaOptions {
 const SHAKE_MIN_SPEED = 360; // logical px/s
 const SHAKE_REVERSAL_TRAVEL_PX = 18;
 const MIN_VEL_SAMPLE_MS = 8;
+const DRAG_START_THRESHOLD_PX = 6;
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 export function createDragInertia({
     controller,
+    onDragStart,
     dizzyThreshold = 2.3,
     replyCooldownMs = 4500,
     isDizzyEnabled = () => true,
@@ -41,6 +44,7 @@ export function createDragInertia({
     const win = getCurrentWindow();
 
     let disposed = false;
+    let pointerActive = false;
     let dragging = false;
     let dragId = 0;
     let originReady = false;
@@ -154,7 +158,7 @@ export function createDragInertia({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-        if (!dragging || disposed) return;
+        if (!pointerActive || disposed) return;
         if ((e.buttons & 1) === 0) {
             endDrag();
             return;
@@ -164,6 +168,25 @@ export function createDragInertia({
         latestScreenY = e.screenY;
 
         const now = performance.now();
+        if (!dragging) {
+            if (
+                Math.hypot(e.screenX - startScreenX, e.screenY - startScreenY) <=
+                DRAG_START_THRESHOLD_PX
+            ) {
+                return;
+            }
+
+            dragging = true;
+            setDesktopDragging(true);
+            onDragStart?.();
+            lastVelX = e.screenX;
+            lastVelY = e.screenY;
+            lastVelAt = now;
+            lastTickAt = now;
+            rafId = requestAnimationFrame(tick);
+            return;
+        }
+
         const gapMs = now - lastVelAt;
         if (gapMs < MIN_VEL_SAMPLE_MS) return;
 
@@ -228,10 +251,14 @@ export function createDragInertia({
     };
 
     const endDrag = () => {
-        if (!dragging) return;
+        if (!pointerActive) return;
+        const didDrag = dragging;
+        pointerActive = false;
         dragging = false;
+        dragId += 1;
         stopRaf();
         detachWindowListeners();
+        if (!didDrag) return;
         setDesktopDragging(false);
         invalidateCursorIgnore();
 
@@ -268,9 +295,10 @@ export function createDragInertia({
     const onLostCapture = () => endDrag();
 
     const beginDrag = (e: React.PointerEvent<HTMLElement>) => {
-        if (disposed || dragging) return;
+        if (disposed || pointerActive) return;
         const myId = ++dragId;
-        dragging = true;
+        pointerActive = true;
+        dragging = false;
         originReady = false;
         inFlight = false;
 
@@ -290,8 +318,6 @@ export function createDragInertia({
         lastDirY = 0;
         runPxY = 0;
 
-        setDesktopDragging(true);
-
         captureEl = e.currentTarget;
         pointerId = e.pointerId;
         try {
@@ -307,7 +333,7 @@ export function createDragInertia({
 
         void Promise.all([win.outerPosition(), win.scaleFactor()])
             .then(([outer, sf]) => {
-                if (!dragging || disposed || myId !== dragId) return;
+                if (!pointerActive || disposed || myId !== dragId) return;
                 startWinX = outer.x;
                 startWinY = outer.y;
                 lastSentX = outer.x;
@@ -316,8 +342,6 @@ export function createDragInertia({
                 originReady = true;
             })
             .catch(() => { });
-
-        rafId = requestAnimationFrame(tick);
     };
 
     return {

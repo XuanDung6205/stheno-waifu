@@ -7,7 +7,8 @@ export type IdleActionName =
     | "sneeze"
     | "shy"
     | "drowse"
-    | "nap";
+    | "nap"
+    | "taskbar_hide";
 
 export type IdleVfxEvent =
     | { type: "curious"; side: -1 | 1 }
@@ -16,7 +17,8 @@ export type IdleVfxEvent =
     | { type: "sparkle"; side: -1 | 1 }
     | { type: "exclaim"; side: -1 | 1 }
     | { type: "shyHeart"; side: -1 | 1 }
-    | { type: "zzz"; active: boolean };
+    | { type: "zzz"; active: boolean }
+    | { type: "taskbarHide" };
 
 export interface IdlePose {
     /** Độ trộn tổng (0 = không diễn, 1 = đang diễn hết biên độ) */
@@ -62,6 +64,8 @@ export interface IdleDirectorOptions {
     /** Thời gian không tương tác để gật gù -> ngủ ban đêm 23h-5h (ms) - mặc định 3 phút */
     napAfterNightMs?: number;
     onVfx?: (event: IdleVfxEvent) => void;
+    /** Chỉ cho phép chọn taskbar_hide khi cửa sổ không bị khóa / rảnh */
+    canTaskbarHide?: () => boolean;
 }
 
 export interface IdleDirectorState {
@@ -137,6 +141,7 @@ const COOLDOWNS_MS: Record<FidgetAction, number> = {
     stretch: 45_000,
     sneeze: 110_000,
     shy: 30_000,
+    taskbar_hide: 160_000,
 };
 
 function isLateNight(): boolean {
@@ -170,6 +175,8 @@ function defaultDurationSec(action: IdleActionName): number {
             return randRange(6.4, 7.4);
         case "nap":
             return Infinity;
+        case "taskbar_hide":
+            return 0;
     }
 }
 
@@ -177,6 +184,8 @@ export function createIdleDirector(options: IdleDirectorOptions = {}): IdleDirec
     const napAfterDayMs = options.napAfterDayMs ?? 6 * 60 * 1000;
     const napAfterNightMs = options.napAfterNightMs ?? 3 * 60 * 1000;
     const onVfx = options.onVfx;
+    const canTaskbarHide = options.canTaskbarHide ?? (() => false);
+    const launchedAt = performance.now();
 
     let current: IdleActionName | null = null;
     let actionTime = 0;
@@ -200,6 +209,7 @@ export function createIdleDirector(options: IdleDirectorOptions = {}): IdleDirec
         stretch: -Infinity,
         sneeze: -Infinity,
         shy: -Infinity,
+        taskbar_hide: -Infinity,
     };
     let recentHistory: FidgetAction[] = [];
 
@@ -245,6 +255,19 @@ export function createIdleDirector(options: IdleDirectorOptions = {}): IdleDirec
     ) => {
         stopZzzIfNeeded();
         resetFlags();
+        if (action === "taskbar_hide") {
+            lastPlayedAt.taskbar_hide = performance.now();
+            recentHistory = [action, ...recentHistory.filter((a) => a !== action)].slice(0, 2);
+            current = null;
+            actionTime = 0;
+            actionDuration = 0;
+            forceRun = false;
+            chainNapAfterDrowse = false;
+            napStartedFromDrowse = false;
+            nextTimerSec = nextCooldownDelaySec();
+            onVfx?.({ type: "taskbarHide" });
+            return;
+        }
 
         current = action;
         actionTime = 0;
@@ -300,6 +323,7 @@ export function createIdleDirector(options: IdleDirectorOptions = {}): IdleDirec
             yawn: night ? 4.4 : idleMs > 120_000 ? 3.1 : 1.7,
             sneeze: 0.7, // hiếm cho bất ngờ
             shy: justEndedPat ? 7.2 : justEndedPout ? 5.4 : 0.75,
+            taskbar_hide: justEndedPat || justEndedPout ? 0 : night ? 0.8 : 1.15,
         };
 
         const all: FidgetAction[] = [
@@ -310,24 +334,37 @@ export function createIdleDirector(options: IdleDirectorOptions = {}): IdleDirec
             "yawn",
             "sneeze",
             "shy",
+            "taskbar_hide",
         ];
 
         const isOffCooldown = (a: FidgetAction) => {
+            if (a === "taskbar_hide") {
+                if (
+                    !canTaskbarHide() ||
+                    now - launchedAt < 45_000 ||
+                    idleMs < 25_000 ||
+                    justEndedPat ||
+                    justEndedPout
+                ) {
+                    return false;
+                }
+            }
             if (a === "shy" && (justEndedPat || justEndedPout)) {
                 return now - lastPlayedAt[a] >= 14_000;
             }
             return now - lastPlayedAt[a] >= COOLDOWNS_MS[a];
         };
 
+        const fallbackAll = all.filter((a) => a !== "taskbar_hide");
         let pool = all.filter((a) => isOffCooldown(a) && !recentHistory.includes(a));
         if (pool.length === 0) {
             pool = all.filter((a) => isOffCooldown(a) && !recentHistory.slice(0, 1).includes(a));
         }
         if (pool.length === 0) {
-            pool = all.filter((a) => !recentHistory.slice(0, 1).includes(a));
+            pool = fallbackAll.filter((a) => !recentHistory.slice(0, 1).includes(a));
         }
         if (pool.length === 0) {
-            pool = all;
+            pool = fallbackAll;
         }
 
         const totalWeight = pool.reduce((sum, a) => sum + weights[a], 0);
